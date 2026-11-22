@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
 import sqlite3
+from threading import Event
 
 import httpx
 import pytest
@@ -251,6 +252,59 @@ def test_health_and_raw_endpoints_without_secrets(repo):
         assert "test-key" not in providers.text
         assert client.post("/run").status_code == 404
         assert client.get("/providers").json()["usage"] == providers.json()["usage"] == []
+
+
+def test_scheduler_can_pause_an_active_run_and_stays_off_after_restart(repo, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+
+    configured = settings(repo, scheduler_enabled=False)
+    pipeline = Pipeline(configured, repo)
+    started = Event()
+    completed = Event()
+    release = asyncio.Event()
+
+    async def run():
+        started.set()
+        await release.wait()
+        completed.set()
+
+    monkeypatch.setattr(pipeline, "run", run)
+    with TestClient(create_app(configured, pipeline)) as client:
+        assert client.get("/health").json()["scheduler_enabled"] is False
+        assert client.post("/scheduler", json={"enabled": "true"}).status_code == 422
+        assert client.post("/scheduler", json={"enabled": True}).json()["scheduler_enabled"] is True
+        assert started.wait(timeout=3)
+
+        paused = client.post("/scheduler", json={"enabled": False}).json()
+        assert paused["scheduler_enabled"] is False
+        assert paused["next_run_in_seconds"] is None
+        assert paused["job_running"] is True
+        client.portal.call(release.set)
+        assert completed.wait(timeout=3)
+        assert client.get("/jobs/latest").json()["status"] == "completed"
+
+    restarted = configured.model_copy(update={"scheduler_enabled": True})
+    restarted_pipeline = Pipeline(restarted, repo)
+    monkeypatch.setattr(restarted_pipeline, "run", run)
+    app = create_app(restarted, restarted_pipeline)
+
+    async def wait_for_countdown():
+        async with asyncio.timeout(3):
+            while app.state.runner.next_scheduled_run is None:
+                await asyncio.sleep(0.01)
+
+    with TestClient(app) as client:
+        health = client.get("/health").json()
+        assert health["scheduler_enabled"] is False
+        assert health["next_run_in_seconds"] is None
+        assert client.get("/jobs/latest").json() is None
+
+        assert client.post("/scheduler", json={"enabled": True}).json()["scheduler_enabled"] is True
+        client.portal.call(wait_for_countdown)
+        assert 0 < client.get("/health").json()["next_run_in_seconds"] <= configured.job_interval_seconds
+        assert client.get("/jobs/latest").json() is None
+        assert client.post("/scheduler", json={"enabled": False}).json()["next_run_in_seconds"] is None
 
 
 def test_failed_source_preserves_previous_flights(repo):

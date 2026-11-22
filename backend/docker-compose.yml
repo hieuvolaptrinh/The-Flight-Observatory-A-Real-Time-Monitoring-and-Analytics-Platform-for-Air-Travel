@@ -40,6 +40,7 @@ services:
       - backend
 
   frontend:
+    image: flight-observatory-frontend:latest
     build:
       context: ../fe
       args:

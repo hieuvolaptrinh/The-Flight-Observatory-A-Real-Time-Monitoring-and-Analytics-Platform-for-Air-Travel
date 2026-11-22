@@ -6,6 +6,7 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, StrictBool
 
 from app.config import Settings
 from app.jobs import JobRunner
@@ -16,27 +17,28 @@ from app.live_store import LiveStore
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
 
+class SchedulerUpdate(BaseModel):
+    enabled: StrictBool
+
+
 def create_app(settings: Settings | None = None, pipeline: Pipeline | None = None) -> FastAPI:
     settings = settings or Settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         active_pipeline = pipeline if pipeline is not None else Pipeline(settings=settings)
-        runner = JobRunner(settings.service_name, active_pipeline)
+        enabled = await asyncio.to_thread(active_pipeline.providers.store.scheduler_enabled, settings.scheduler_enabled)
+        runner = JobRunner(settings.service_name, active_pipeline, scheduler_enabled=enabled)
         app.state.runner = runner
-        task = (
-            asyncio.create_task(
-                runner.schedule(settings.job_interval_seconds, run_on_startup=settings.run_on_startup)
-            )
-            if settings.scheduler_enabled else None
+        task = asyncio.create_task(
+            runner.schedule(settings.job_interval_seconds, run_on_startup=settings.run_on_startup)
         )
         try:
             yield
         finally:
-            if task is not None:
-                task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await task
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
 
     app = FastAPI(
         title="Flight Ingestion Service",
@@ -53,24 +55,35 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
         allow_headers=["*"],
     )
 
-    @app.get("/health", tags=["operations"])
-    async def health():
-        runner: JobRunner = app.state.runner
+    def scheduler_status(runner: JobRunner):
         deadline = runner.next_scheduled_run
         return {
-            "status": "ok",
-            "service": settings.service_name,
-            "scheduler_enabled": settings.scheduler_enabled,
+            "scheduler_enabled": runner.scheduler_enabled,
             "job_interval_seconds": settings.job_interval_seconds,
             "next_run_in_seconds": (
                 max(0, deadline - asyncio.get_running_loop().time()) if deadline is not None else None
             ),
             "job_running": runner.latest is not None and runner.latest.status == "running",
+        }
+
+    @app.get("/health", tags=["operations"])
+    async def health():
+        runner: JobRunner = app.state.runner
+        return {
+            "status": "ok",
+            "service": settings.service_name,
+            **scheduler_status(runner),
             "source": "airlabs",
             "provider_status": runner.pipeline.providers.last_status,
             "storage": runner.pipeline.repository.storage_type,
             "raw_database": runner.pipeline.raw_store.database_name,
         }
+
+    @app.post("/scheduler", tags=["operations"])
+    async def update_scheduler(update: SchedulerUpdate):
+        runner: JobRunner = app.state.runner
+        await runner.set_scheduler_enabled(update.enabled)
+        return scheduler_status(runner)
 
     @app.get("/providers", tags=["operations"])
     async def providers():

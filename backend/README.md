@@ -24,6 +24,8 @@ Không gửi key vào frontend. Các hạn mức ở trên là ngân sách do �
 
 Backend tự lên lịch ingestion mỗi 300 giây theo mặc định. Hai lượt bắt đầu cách nhau tối thiểu 300 giây. Mốc lượt gần nhất lưu trong DB để lần khởi động lại dùng chung lịch. Một sân bay/một trang mỗi 5 phút chạy 24/7 cần khoảng 8.640 request schedules/30 ngày, chưa tính tra sân bay. Với budget 800, service sẽ dừng gọi khi hết budget và giữ dữ liệu đã lưu.
 
+Dùng nút **Bật nạp tự động** hoặc **Tắt nạp tự động** trên thanh đầu trang để điều khiển lịch ingestion. Lượt đang chạy sẽ hoàn tất khi tắt lịch. Khi bật lại, lượt kế tiếp vẫn tuân theo khoảng cách tối thiểu giữa hai lượt. Lựa chọn được lưu trong DB và dùng lại sau khi khởi động service. `INGESTION_SCHEDULER_ENABLED` đặt mặc định khi DB chưa có lựa chọn.
+
 Mỗi trang schedules yêu cầu tối đa 50 dòng. Tăng `AIRLABS_MAX_PAGES` trong `.env` (ví dụ `2`) để lấy thêm trang khi nguồn còn dữ liệu. Mỗi trang và mỗi lượt tra sân bay chưa có cache tính riêng vào ngân sách AirLabs. Nếu chạm giới hạn phân trang, `/providers` ghi coverage partial. `AIRLABS_AIRPORTS=JFK` lấy chuyến khởi hành từ JFK, gồm cả tuyến quốc tế.
 
 ## 2. Chạy Docker

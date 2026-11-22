@@ -64,7 +64,7 @@ export function TopHeader({
             <Icon name="download" size={15} />
             Xuất CSV
           </button>
-          <IngestionCountdown direct={apiMode === "ingestion"} />
+          <IngestionCountdown key={apiMode === "ingestion" ? "direct" : "gateway"} direct={apiMode === "ingestion"} />
         </div>
       </div>
     </header>

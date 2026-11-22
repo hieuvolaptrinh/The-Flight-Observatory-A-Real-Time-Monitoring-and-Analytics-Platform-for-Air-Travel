@@ -16,17 +16,31 @@ class JobAlreadyRunning(Exception):
 class JobRunner:
     """One runner per process; run exactly one Uvicorn worker per service."""
 
-    def __init__(self, service: str, pipeline: Pipeline):
+    def __init__(self, service: str, pipeline: Pipeline, *, scheduler_enabled: bool = True):
         self.service = service
         self.pipeline = pipeline
         self.latest: Job | None = None
         self.next_scheduled_run: float | None = None
+        self.scheduler_enabled = scheduler_enabled
+        self._schedule_changed = asyncio.Event()
+        self._schedule_lock = asyncio.Lock()
         self._lock = asyncio.Lock()
 
-    async def wait_for_next_run(self, interval_seconds: float) -> None:
+    async def set_scheduler_enabled(self, enabled: bool) -> None:
+        async with self._schedule_lock:
+            await asyncio.to_thread(self.pipeline.providers.store.set_scheduler_enabled, enabled)
+            if self.scheduler_enabled != enabled:
+                self.scheduler_enabled = enabled
+                self.next_scheduled_run = None
+                self._schedule_changed.set()
+
+    async def wait_for_next_run(self, interval_seconds: float) -> bool:
         self.next_scheduled_run = asyncio.get_running_loop().time() + interval_seconds
         try:
-            await asyncio.sleep(interval_seconds)
+            await asyncio.wait_for(self._schedule_changed.wait(), interval_seconds)
+            return True
+        except TimeoutError:
+            return False
         finally:
             self.next_scheduled_run = None
 
@@ -105,15 +119,24 @@ class JobRunner:
         delay = 0 if run_on_startup else interval_seconds
         loop = asyncio.get_running_loop()
         while True:
-            if delay > 0:
-                await self.wait_for_next_run(delay)
-            started_at = loop.time()
-            try:
-                delay = await asyncio.to_thread(self.pipeline.providers.store.reserve_poll, interval_seconds)
-            except Exception:
-                logger.exception("Could not reserve scheduled provider poll: service=%s", self.service)
-                delay = interval_seconds
+            self._schedule_changed.clear()
+            if not self.scheduler_enabled:
+                await self._schedule_changed.wait()
+                delay = 0
                 continue
+            if delay > 0 and await self.wait_for_next_run(delay):
+                delay = 0
+                continue
+            async with self._schedule_lock:
+                if not self.scheduler_enabled:
+                    continue
+                started_at = loop.time()
+                try:
+                    delay = await asyncio.to_thread(self.pipeline.providers.store.reserve_poll, interval_seconds)
+                except Exception:
+                    logger.exception("Could not reserve scheduled provider poll: service=%s", self.service)
+                    delay = interval_seconds
+                    continue
             if delay > 0:
                 continue
             try:

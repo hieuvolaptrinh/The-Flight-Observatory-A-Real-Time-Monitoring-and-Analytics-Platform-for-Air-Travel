@@ -16,6 +16,10 @@ CREATE TABLE IF NOT EXISTS provider_poll_state (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     last_started_epoch DOUBLE PRECISION NOT NULL
 );
+CREATE TABLE IF NOT EXISTS ingestion_scheduler_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled BOOLEAN NOT NULL
+);
 CREATE TABLE IF NOT EXISTS airport_weather (
     airport_code TEXT NOT NULL, observed_at TEXT NOT NULL, fetched_at TEXT NOT NULL,
     temperature_c REAL, wind_speed_kmh REAL, wind_gust_kmh REAL,
@@ -85,6 +89,19 @@ class LiveStore:
             last_started = datetime.fromisoformat(checked_at).timestamp() if checked_at else 0
             conn.execute(self.sql("""INSERT INTO provider_poll_state (id, last_started_epoch) VALUES (1, ?)
                 ON CONFLICT (id) DO NOTHING"""), (last_started,))
+            conn.commit()
+
+    def scheduler_enabled(self, default: bool) -> bool:
+        with self.connect() as conn:
+            row = conn.execute("SELECT enabled FROM ingestion_scheduler_settings WHERE id = 1").fetchone()
+            return bool(row["enabled"]) if row is not None else default
+
+    def set_scheduler_enabled(self, enabled: bool) -> None:
+        with self.connect() as conn:
+            conn.execute(self.sql("""
+                INSERT INTO ingestion_scheduler_settings (id, enabled) VALUES (1, ?)
+                ON CONFLICT (id) DO UPDATE SET enabled = excluded.enabled
+            """), (enabled,))
             conn.commit()
 
     def reserve_poll(self, interval_seconds: float, now: datetime | None = None) -> float:
