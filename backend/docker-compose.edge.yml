@@ -1,0 +1,14 @@
+services:
+  gateway:
+    ports: !override
+      - "80:8080"
+  postgres:
+    ports: !reset []
+  ingestion:
+    ports: !reset []
+  analytics:
+    ports: !reset []
+  clustering:
+    ports: !reset []
+  prediction:
+    ports: !reset []

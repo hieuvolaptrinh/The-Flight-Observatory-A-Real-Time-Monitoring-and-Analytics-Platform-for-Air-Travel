@@ -40,15 +40,39 @@ docker compose logs -f --tail 100 ingestion
 
 `--remove-orphans` gỡ container simulator cũ thuộc cùng Compose project. Không xóa volume PostgreSQL. Không dùng `down -v` khi muốn giữ dữ liệu.
 
-- Frontend: http://localhost:3000
+- Web và API cùng origin: http://localhost:3000
 - Ingestion Swagger: http://localhost:2002/api/ingestion/docs
 - Trạng thái nguồn/quota: http://localhost:2002/api/ingestion/providers
 - Chuyến bay: http://localhost:2002/api/ingestion/flights
 - Snapshot response đã lưu: http://localhost:2002/api/ingestion/raw
 
+Trong Docker, gateway Nginx nhận request web và API. Các trang và tài nguyên Next.js đi tới `frontend:3000`. Các route `/api/{service}/...` đi thẳng tới từng service trên mạng Docker. Cổng `2002` vẫn dùng được để kiểm tra API và Swagger.
+
 Khi sửa `.env`, chạy `docker compose up -d ingestion` để tạo lại container với biến mới. `restart` không nạp lại cấu hình Compose. Khi sửa code, thêm `--build`.
 
 Thiếu key vẫn khởi động được và `/providers` báo nguồn chưa sẵn sàng. Tải lại trang và đổi bộ lọc chỉ đọc dữ liệu đã lưu. Scheduler backend là điểm khởi chạy lượt thu thập AirLabs và OpenWeather.
+
+### EC2 với một gateway HTTP
+
+Dùng `docker-compose.yml` để build các service ngay trên EC2. File `docker-compose.edge.yml` chỉ publish cổng `80` của gateway. Frontend, PostgreSQL và các backend dùng mạng Docker nội bộ.
+
+```bash
+cd ~/flight-observatory/backend
+dc=(docker compose -f docker-compose.yml -f docker-compose.edge.yml)
+"${dc[@]}" build
+```
+
+Nếu Nginx cũ trên EC2 đang giữ cổng `80`, dừng nó bằng `sudo systemctl stop nginx` sau khi build thành công. Sau đó khởi động stack với cùng Compose project để dùng lại volume database và model:
+
+```bash
+"${dc[@]}" up -d --no-build --wait --wait-timeout 180
+curl -fsS -o /dev/null http://127.0.0.1/
+curl -fsS http://127.0.0.1/api/ingestion/health
+```
+
+Sau khi kiểm tra web và API qua địa chỉ public, dùng `sudo systemctl disable nginx` nếu Nginx trên host chỉ phục vụ dự án này.
+
+Các lần cập nhật sau dùng `docker compose -f docker-compose.yml -f docker-compose.edge.yml up -d --build --wait`.
 
 ## 3. Nhiều tài khoản
 

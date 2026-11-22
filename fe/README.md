@@ -1,6 +1,6 @@
 # FlightLens — frontend kết nối backend
 
-Frontend hiện dùng API thật. Trình duyệt gọi `/api/...` cùng origin; Next.js chuyển tiếp tới gateway bằng `API_GATEWAY_URL` (local mặc định `http://127.0.0.1:2002`, Docker dùng `http://gateway:8080`). Đặt `NEXT_PUBLIC_API_BASE_URL=/api` trong `.env.local` và khởi động lại frontend khi đổi cấu hình.
+Trình duyệt gọi `/api/...` cùng origin. Với Docker Compose, Nginx chuyển request API trực tiếp tới backend và chuyển các trang web tới Next.js. Khi chạy `npm run dev` riêng, Next.js chuyển tiếp `/api/...` tới `API_GATEWAY_URL` (mặc định `http://127.0.0.1:2002`).
 
 - `/analytics`: đọc kết quả đã lưu; **Chạy phân tích** tạo kết quả cho khoảng ngày được chọn.
 - `/`: Tổng quan tự cập nhật 8 giây/lần, hiển thị lỗi API và giữ số liệu cũ khi mất kết nối.

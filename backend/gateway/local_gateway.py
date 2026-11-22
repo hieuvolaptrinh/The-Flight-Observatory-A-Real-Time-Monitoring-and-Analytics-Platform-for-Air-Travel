@@ -1,6 +1,6 @@
 """
 Local API Gateway (port 2002) for local development outside Docker.
-Mirrors the exact routing rules of backend/gateway/default.conf.template (Nginx):
+Mirrors the backend API routes of backend/gateway/default.conf.template (Nginx):
   - /api/ingestion/{path}  -> http://127.0.0.1:2004/{path}
   - /api/analytics/{path}  -> http://127.0.0.1:2005/{path}
   - /api/clustering/{path} -> http://127.0.0.1:2006/{path}

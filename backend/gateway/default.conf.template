@@ -14,6 +14,7 @@ server {
 
     # Resolve Compose service names again after containers are recreated.
     resolver 127.0.0.11 valid=10s ipv6=off;
+    set $frontend_upstream http://frontend:3000;
     set $analytics_upstream http://analytics:8000;
     set $clustering_upstream http://clustering:8000;
     set $prediction_upstream http://prediction:8000;
@@ -48,7 +49,7 @@ server {
         return 200 '{"status":"ok","service":"gateway"}';
     }
 
-    location = / {
+    location = /api {
         default_type application/json;
         return 200 '{"service":"gateway","docs":["/api/ingestion/docs","/api/analytics/docs","/api/clustering/docs","/api/prediction/docs"]}';
     }
@@ -89,8 +90,12 @@ server {
         proxy_pass $ingestion_upstream;
     }
 
-    location / {
+    location /api/ {
         default_type application/json;
         return 404 '{"detail":"Route not found"}';
+    }
+
+    location / {
+        proxy_pass $frontend_upstream;
     }
 }

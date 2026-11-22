@@ -25,9 +25,12 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:${GATEWAY_PORT:-2002}:8080"
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:8080"
     environment:
       FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
     depends_on:
+      frontend:
+        condition: service_healthy
       analytics:
         condition: service_healthy
       clustering:
@@ -41,17 +44,8 @@ services:
 
   frontend:
     image: flight-observatory-frontend:latest
-    build:
-      context: ../fe
-      args:
-        NEXT_PUBLIC_API_BASE_URL: /api
-        API_GATEWAY_URL: http://gateway:8080
+    build: ../fe
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
-    depends_on:
-      gateway:
-        condition: service_healthy
     networks:
       - backend
 
