@@ -80,7 +80,7 @@ export default function Dashboard({ view }: { view: ViewMode }) {
         {obs.isOverview && (
           <Link className="overview-banner" href="/flights">
             <Image src="/banner.png" alt="Theo dõi lưu lượng và độ trễ chuyến bay. Mở bản đồ radar."
-              width={2172} height={724} sizes="100vw" preload />
+              width={2172} height={397} sizes="100vw" preload />
           </Link>
         )}
         {visibleErrors.map(([service, error]) => <p className="api-error" role="alert" key={service}>{error}</p>)}
