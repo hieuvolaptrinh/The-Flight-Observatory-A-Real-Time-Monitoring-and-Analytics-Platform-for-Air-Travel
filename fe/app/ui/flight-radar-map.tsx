@@ -181,9 +181,7 @@ export default function FlightRadarMap({
   const routeLayerGroupRef = useRef<LType.LayerGroup | null>(null);
 
   const [mapReady, setMapReady] = useState(false);
-  const [isPaused, setIsPaused] = useState(false);
-  const [speedMultiplier, setSpeedMultiplier] = useState<1 | 3 | 6>(1);
-  const [preferredColorMode, setColorMode] = useState<"status" | "cluster" | "flightaware">("status");
+  const [preferredColorMode, setColorMode] = useState<"status" | "cluster">("status");
   const colorMode = selectedClusterId === null ? preferredColorMode : "cluster";
   const fittedCluster = useRef<number | null>(null);
   const [mapStyle, setMapStyle] = useState<MapStyleMode>("satellite");
@@ -479,12 +477,12 @@ export default function FlightRadarMap({
       }
 
       const routeCluster = routeClusterMap[flightRouteKey(ef.item)];
-      let planeColor = "#f3c165";
+      let planeColor;
       if (colorMode === "cluster") {
         planeColor = routeCluster ? CLUSTER_COLORS[routeCluster.cluster_id] ?? "#94a3b8" : "#94a3b8";
       } else if (isSelected) {
         planeColor = "#38bdf8";
-      } else if (colorMode === "status") {
+      } else {
         if (ef.item.delay_status === "severe_delay") planeColor = "#f87171";
         else if (ef.item.delay_status === "moderate_delay") planeColor = "#fbbf24";
         else planeColor = "#34d399";
@@ -561,9 +559,7 @@ export default function FlightRadarMap({
       const dtSec = (timestamp - lastFrameTimeRef.current) / 1000;
       lastFrameTimeRef.current = timestamp;
 
-      if (!isPaused) {
-        animClockRef.current += dtSec * speedMultiplier;
-      }
+      animClockRef.current += dtSec;
 
       if (timestamp - lastUpdateMs >= 50) {
         lastUpdateMs = timestamp;
@@ -604,7 +600,7 @@ export default function FlightRadarMap({
 
     rafId = requestAnimationFrame(animate);
     return () => cancelAnimationFrame(rafId);
-  }, [isPaused, speedMultiplier, selectedFlightKey]);
+  }, [selectedFlightKey]);
 
   useEffect(() => {
     const L = leafletRef.current;
@@ -684,38 +680,15 @@ export default function FlightRadarMap({
             {autoPollEnabled ? "Auto-Sync (8s)" : "Auto-Sync: Tắt"}
           </button>
 
-          <button
-            type="button"
-            className="fa-ctrl-btn"
-            onClick={() => setIsPaused(p => !p)}
-            title="Tạm dừng hoặc tiếp tục chuyển động máy bay"
-          >
-            {isPaused ? "▶ Tiếp tục" : "⏸ Tạm dừng"}
-          </button>
-
-          <div className="fa-speed-group" role="group" aria-label="Tốc độ mô phỏng">
-            {([1, 3, 6] as const).map(spd => (
-              <button
-                key={spd}
-                type="button"
-                className={speedMultiplier === spd ? "active" : ""}
-                onClick={() => setSpeedMultiplier(spd)}
-              >
-                {spd}x
-              </button>
-            ))}
-          </div>
-
           {selectedClusterId === null ? (
             <CustomSelect
               ariaLabel="Chế độ màu máy bay"
               size="compact"
               value={colorMode}
-              onChange={val => setColorMode(val as "status" | "cluster" | "flightaware")}
+              onChange={val => setColorMode(val as "status" | "cluster")}
               options={[
                 { value: "status", label: "Màu: Trạng thái Delay" },
                 { value: "cluster", label: "Màu: Cụm K-Means" },
-                { value: "flightaware", label: "Màu: Vàng FlightAware" },
               ]}
             />
           ) : (

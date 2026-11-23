@@ -16,7 +16,8 @@ export function PcaScatterChart({
   onSelectEntity?: (code: string) => void;
   height?: number;
 }) {
-  const [hovered, setHovered] = useState<ClusterAssignment | null>(null);
+  const [hoveredCode, setHoveredCode] = useState<string | null>(null);
+  const hovered = items.find(item => item.entity_code === hoveredCode);
 
   if (!items.length) {
     return (
@@ -45,6 +46,8 @@ export function PcaScatterChart({
 
   const zeroX = toSvgX(0);
   const zeroY = toSvgY(0);
+  const tooltipX = hovered ? 100 * toSvgX(hovered.pca_x) / W : 0;
+  const tooltipY = hovered ? 100 * toSvgY(hovered.pca_y) / H : 0;
 
   return (
     <div className="pca-scatter-wrap">
@@ -70,19 +73,20 @@ export function PcaScatterChart({
               style={{ cursor: "pointer", opacity: isDimmed ? 0.2 : 0.95 }}
               tabIndex={0}
               aria-label={item.entity_code}
-              onFocus={() => setHovered(item)}
-              onBlur={() => setHovered(null)}
+              onFocus={() => setHoveredCode(item.entity_code)}
+              onBlur={() => setHoveredCode(null)}
               onKeyDown={event => {
                 if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault();
-                  setHovered(item);
+                  setHoveredCode(item.entity_code);
                   onSelectEntity?.(item.entity_code);
                 }
               }}
-              onMouseEnter={() => setHovered(item)}
-              onMouseLeave={() => setHovered(null)}
-              onClick={() => { setHovered(item); onSelectEntity?.(item.entity_code); }}
+              onPointerEnter={() => setHoveredCode(item.entity_code)}
+              onPointerLeave={() => setHoveredCode(null)}
+              onClick={() => { setHoveredCode(item.entity_code); onSelectEntity?.(item.entity_code); }}
             >
+              <circle cx={cx} cy={cy} r={8} fill="transparent" aria-hidden="true" />
               <circle
                 cx={cx}
                 cy={cy}
@@ -96,15 +100,17 @@ export function PcaScatterChart({
         })}
       </svg>
 
-      {hovered && items.includes(hovered) && (
-        <div className="pca-hover-pill" role="status">
-          <span
-            className="pca-hover-dot"
-            style={{ background: CLUSTER_COLORS[hovered.cluster_id] || "#38bdf8" }}
-          />
-          <strong>{hovered.entity_code}</strong> ({hovered.short_label}) ·{" "}
-          {hovered.flight_count} chuyến · Trễ TB: +{hovered.avg_delay_minutes.toFixed(1)}p · PCA(
-          {hovered.pca_x.toFixed(2)}, {hovered.pca_y.toFixed(2)})
+      {hovered && (
+        <div className="pca-hover-pill" role="status"
+          data-align-right={tooltipX > 50} data-above={tooltipY > 50}
+          style={{ left: `${tooltipX}%`, top: `${tooltipY}%` }}>
+          <strong>
+            <span className="pca-hover-dot" style={{ background: CLUSTER_COLORS[hovered.cluster_id] || "#38bdf8" }} />
+            {hovered.entity_code}{hovered.entity_name !== hovered.entity_code ? ` · ${hovered.entity_name}` : ""}
+          </strong>
+          <span>Cụm {hovered.cluster_id} · {hovered.short_label}</span>
+          <span>{hovered.flight_count} chuyến · Trễ TB {hovered.avg_delay_minutes.toFixed(1)} phút</span>
+          <span>Tỷ lệ trễ {hovered.delay_rate_pct.toFixed(1)}% · PCA ({hovered.pca_x.toFixed(2)}, {hovered.pca_y.toFixed(2)})</span>
         </div>
       )}
     </div>

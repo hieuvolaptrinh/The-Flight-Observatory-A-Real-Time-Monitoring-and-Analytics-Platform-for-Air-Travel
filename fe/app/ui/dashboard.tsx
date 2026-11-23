@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { flightDateRange, ViewMode } from "./flight-types";
+import { ViewMode } from "./flight-types";
 import { useFlightObservatory } from "./hooks/use-flight-observatory";
 import { Icon } from "./components/icons";
 import { TopHeader } from "./components/top-header";
@@ -17,12 +17,6 @@ import { AnalyticsView } from "./views/analytics-view";
 
 export default function Dashboard({ view }: { view: ViewMode }) {
   const obs = useFlightObservatory(view);
-  const provider = obs.serverMeta?.provider_status;
-  const warnings = [...new Set(provider?.warnings ?? [])];
-  const pageCap = warnings.some(message => message.includes("page cap reached"));
-  const checkedAt = provider?.checked_at
-    ? new Date(provider.checked_at).toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" })
-    : null;
   const visibleErrors = Object.entries(obs.apiErrors).filter(([service, error]) => error && (
     service === "ingestion" && !obs.isAnalytics || service === "clustering" && (obs.isFlights || obs.isClustering)
     || service === "prediction" && obs.isForecast || service === "raw" && obs.isFlights && obs.dataLayer === "raw"
@@ -44,6 +38,30 @@ export default function Dashboard({ view }: { view: ViewMode }) {
               ? "Không có chuyến bay phù hợp với bộ lọc hiện tại."
               : "Dịch vụ Prediction chưa có kết quả dự báo độ trễ.";
 
+  const filters = !obs.isAnalytics && !obs.isClustering && (
+    <FilterBar
+      airport={obs.airport}
+      setAirport={obs.setAirport}
+      destAirport={obs.destAirport}
+      setDestAirport={obs.setDestAirport}
+      carrier={obs.carrier}
+      setCarrier={obs.setCarrier}
+      flightStatus={obs.flightStatus}
+      setFlightStatus={obs.setFlightStatus}
+      selectedClusterId={obs.selectedClusterId}
+      setSelectedClusterId={obs.setSelectedClusterId}
+      search={obs.search}
+      setSearch={obs.setSearch}
+      uniqueOrigins={obs.uniqueOrigins}
+      uniqueDests={obs.uniqueDests}
+      uniqueCarriers={obs.uniqueCarriers}
+      centroids={obs.isFlights ? obs.radarCentroids : []}
+      busy={obs.busy}
+      onRefresh={obs.refresh}
+      onResetFilters={obs.resetFilters}
+    />
+  );
+
   return (
     <div className="app-shell" data-view={view}>
       <TopHeader
@@ -54,90 +72,25 @@ export default function Dashboard({ view }: { view: ViewMode }) {
         onTriggerClustering={obs.isForecast ? obs.triggerPredictionRun : obs.triggerClusteringRun}
         runLabel={obs.isForecast ? "Chạy dự báo độ trễ" : "Chạy K-Means"}
         showRun={obs.isForecast || obs.isFlights || obs.isClustering}
+        showUsFlag={obs.isOverview}
         onExportCsv={obs.exportCsv}
       />
 
       <main className="main-workspace">
         {obs.isOverview && (
-          <div className="overview-banner">
-            <div className="overview-banner-art" aria-hidden="true">
-              <div className="overview-banner-photo">
-                <Image src="/bg.png" alt="" fill loading="eager" sizes="(max-width: 600px) 72vw, 40vw" />
-              </div>
-              <div className="overview-banner-map">
-                {/* State boundaries derived from Natural Earth 1:50m Admin 1 data. */}
-                <Image src="/us-map.png" alt="" width={960} height={560} unoptimized />
-                <div className="overview-banner-route">
-                  <span className="overview-banner-sticker"><Icon name="plane" size={21} /></span>
-                </div>
-              </div>
-              <span className="overview-banner-flag">
-                <Image src="/us-flag.png" alt="" width={190} height={100} unoptimized />
-              </span>
-            </div>
-            <div className="overview-banner-copy">
-              <h2>Theo dõi lưu lượng và độ trễ chuyến bay</h2>
-              <Link className="overview-banner-link" href="/flights">
-                <Icon name="plane" size={16} />
-                Mở bản đồ radar
-              </Link>
-            </div>
-          </div>
+          <Link className="overview-banner" href="/flights">
+            <Image src="/banner.png" alt="Theo dõi lưu lượng và độ trễ chuyến bay. Mở bản đồ radar."
+              width={2172} height={724} sizes="100vw" preload />
+          </Link>
         )}
         {visibleErrors.map(([service, error]) => <p className="api-error" role="alert" key={service}>{error}</p>)}
-        <div className="dashboard-context">
-          <div className="dashboard-source-bar">
-            <details className="dashboard-source-details">
-              <summary>
-                <strong>Thông tin dữ liệu</strong>
-                {checkedAt && <span>API kiểm tra lúc {checkedAt}</span>}
-                {pageCap && <span className="dashboard-source-warning">Giới hạn phân trang</span>}
-              </summary>
-              <div className="dashboard-source-content">
-                <div><strong>Nguồn tự động</strong> · Lịch bay AirLabs, thời tiết OpenWeather</div>
-                {!obs.isAnalytics && obs.serverMeta?.first_flight_date && obs.serverMeta.last_flight_date && (
-                  <div><strong>Khoảng chuyến khớp bộ lọc</strong> · {flightDateRange(obs.serverMeta.first_flight_date, obs.serverMeta.last_flight_date)}</div>
-                )}
-                {!obs.isAnalytics && obs.updated && (
-                  <div><strong>Bản ghi mới nhất trong kết quả</strong> · {new Date(obs.updated).toLocaleString("vi-VN")}</div>
-                )}
-                {warnings.map(message => (
-                  <div key={message}>{message.includes("page cap reached")
-                    ? `${message.split(":")[0]} đã chạm giới hạn số trang. Số chuyến chỉ phản ánh phần lịch bay đã thu thập.`
-                    : message}</div>
-                ))}
-              </div>
-            </details>
-          </div>
-          {!obs.isAnalytics && !obs.isClustering && (
-            <FilterBar
-              airport={obs.airport}
-              setAirport={obs.setAirport}
-              destAirport={obs.destAirport}
-              setDestAirport={obs.setDestAirport}
-              carrier={obs.carrier}
-              setCarrier={obs.setCarrier}
-              flightStatus={obs.flightStatus}
-              setFlightStatus={obs.setFlightStatus}
-              selectedClusterId={obs.selectedClusterId}
-              setSelectedClusterId={obs.setSelectedClusterId}
-              search={obs.search}
-              setSearch={obs.setSearch}
-              uniqueOrigins={obs.uniqueOrigins}
-              uniqueDests={obs.uniqueDests}
-              uniqueCarriers={obs.uniqueCarriers}
-              centroids={obs.isFlights ? obs.radarCentroids : []}
-              busy={obs.busy}
-              onRefresh={obs.refresh}
-              onResetFilters={obs.resetFilters}
-            />
-          )}
-        </div>
+        {!obs.isFlights && filters}
 
         {obs.isForecast && <DatasetCards /> }
 
         {obs.isFlights && (
           <FlightsView
+            filters={filters}
             apiMode={obs.apiMode}
             apiReady={obs.apiReady}
             totalFilteredCount={obs.totalFilteredCount}

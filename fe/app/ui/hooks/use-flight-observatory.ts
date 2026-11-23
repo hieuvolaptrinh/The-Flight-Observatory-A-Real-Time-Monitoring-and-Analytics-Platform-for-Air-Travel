@@ -37,7 +37,6 @@ export function useFlightObservatory(view: ViewMode) {
   const [sort, setSort] = useState("time");
   const [pageState, setPageState] = useState({ key: "", page: 1 });
   const pageSize = isFlights ? 10 : 25;
-  const [updated, setUpdated] = useState<string | null>(null);
   const [toast, setToast] = useState("");
   const [busy, setBusy] = useState(false);
   const [apiErrors, setApiErrors] = useState<Record<string, string>>({});
@@ -192,7 +191,7 @@ export function useFlightObservatory(view: ViewMode) {
       const qs = params.toString();
 
       try {
-        const json = await apiRequest<{ ready: boolean; updated_at: string; output: { items: FlightItem[]; metadata: ServerFlightMeta } }>(`/ingestion/flights?${qs}`);
+        const json = await apiRequest<{ ready: boolean; output: { items: FlightItem[]; metadata: ServerFlightMeta } }>(`/ingestion/flights?${qs}`);
         if (requestId !== flightRequest.current) return;
         const items = json.output?.items ?? [];
         const meta = json.output?.metadata;
@@ -213,7 +212,6 @@ export function useFlightObservatory(view: ViewMode) {
         setBatchMeta({ total_stored: meta.total_stored, window_start: meta.last_batch?.window_start,
           window_end: meta.last_batch?.window_end, inserted_count: meta.last_batch?.inserted_count,
           duplicate_count: meta.last_batch?.duplicate_count });
-        setUpdated(json.updated_at ?? null);
         if (!silent) notify(json.ready ? "Đã tải dữ liệu mới nhất từ database." : "Chưa có dữ liệu. Hãy đợi lượt nạp tự động.");
       } catch (error) {
         if (requestId === flightRequest.current) setApiError("ingestion",
@@ -492,7 +490,6 @@ export function useFlightObservatory(view: ViewMode) {
     setSort,
     currentPage,
     setCurrentPage,
-    updated,
     toast,
     busy,
     notify,

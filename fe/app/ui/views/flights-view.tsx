@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import FlightRadarMap from "../flight-radar-map";
 import {
@@ -19,9 +19,10 @@ import { CustomSelect } from "../components/custom-select";
 import { Icon } from "../components/icons";
 import { Metric } from "../components/metric-card";
 import { PcaScatterChart } from "../components/pca-scatter-chart";
-import { FlightDataComparison, WeatherDataComparison } from "../components/data-comparison";
+import { FlightDataComparison } from "../components/data-comparison";
 
 interface FlightsViewProps {
+  filters: ReactNode;
   apiMode: "gateway" | "ingestion" | "demo";
   apiReady: boolean | null;
   totalFilteredCount: number;
@@ -81,6 +82,7 @@ const SORT_OPTIONS = [
 ];
 
 export function FlightsView({
+  filters,
   apiMode,
   apiReady,
   totalFilteredCount,
@@ -127,8 +129,27 @@ export function FlightsView({
   notify,
 }: FlightsViewProps) {
   const [comparisonId, setComparisonId] = useState<number | null>(null);
+  const radarStage = useRef<HTMLDivElement>(null);
   return (
     <>
+      <div className="radar-stage" ref={radarStage}>
+        <FlightRadarMap
+          flights={mapFlights}
+          selectedFlightKey={selectedFlightKey}
+          onSelectFlight={f => setSelectedFlightKey(f ? f.flight_key : null)}
+          onQuickFilterAirport={code => {
+            setAirport(prev => (prev === code ? "all" : code));
+            notify(`Đã lọc nhanh theo sân bay đi: ${code}`);
+          }}
+          autoPollEnabled={autoPollEnabled}
+          onToggleAutoPoll={() => setAutoPollEnabled(v => !v)}
+          apiMode={apiMode}
+          totalMatchedCount={totalFilteredCount}
+          routeClusterMap={routeClusterMap}
+          selectedClusterId={selectedClusterId}
+        />
+      </div>
+      {filters}
       {apiMode !== "demo" && apiReady === false && (
         <section className="forecast-banner">
           <span className="banner-icon">
@@ -144,10 +165,10 @@ export function FlightsView({
       )}
 
       {/* 4 COMPACT KPI METRICS */}
-      <section className="metrics" aria-label="Chỉ số chuyến bay">
+      <section className="metrics metrics-strip" aria-label="Chỉ số chuyến bay">
         <Metric
           title="Tổng chuyến bay khớp lọc"
-          value={number(totalFilteredCount)}
+          value={totalFilteredCount}
           unit="chuyến"
           icon="plane"
           note={
@@ -158,7 +179,7 @@ export function FlightsView({
         />
         <Metric
           title="Đúng giờ (< 15 phút)"
-          value={number(flightsOnTimeCount)}
+          value={flightsOnTimeCount}
           unit={`(${(totalFilteredCount ? 100 - flightsDelayRate : 0).toFixed(1)}%)`}
           icon="check"
           note="Khởi hành đúng giờ hoặc trễ dưới 15 phút"
@@ -166,7 +187,7 @@ export function FlightsView({
         />
         <Metric
           title="Chuyến bay trễ (≥ 15 phút)"
-          value={number(flightsDelayedCount)}
+          value={flightsDelayedCount}
           unit={`(${flightsDelayRate.toFixed(1)}%)`}
           icon="alert"
           note={`Trễ nhẹ: ${statusCounts.moderate_delay} · Trễ nặng: ${statusCounts.severe_delay}`}
@@ -174,7 +195,8 @@ export function FlightsView({
         />
         <Metric
           title="Độ trễ TB & Phân cụm K-Means"
-          value={flightsAvgDelay.toFixed(1)}
+          value={flightsAvgDelay}
+          decimals={1}
           unit="phút"
           icon="cluster"
           note={`Cự ly TB: ${number(Math.round(flightsAvgDistance))} dặm · ${clusteringMeta?.total_airports ?? 0} sân bay đã phân cụm`}
@@ -182,155 +204,8 @@ export function FlightsView({
         />
       </section>
 
-      {/* MAIN WORKBENCH LAYOUT: RADAR MAP (65%) + SIDEBAR (35%) */}
-      <div className="flights-workbench-grid">
-        <div className="workbench-map-col">
-          <FlightRadarMap
-            flights={mapFlights}
-            selectedFlightKey={selectedFlightKey}
-            onSelectFlight={f => setSelectedFlightKey(f ? f.flight_key : null)}
-            onQuickFilterAirport={code => {
-              setAirport(prev => (prev === code ? "all" : code));
-              notify(`Đã lọc nhanh theo sân bay đi: ${code}`);
-            }}
-            autoPollEnabled={autoPollEnabled}
-            onToggleAutoPoll={() => setAutoPollEnabled(v => !v)}
-            apiMode={apiMode}
-            totalMatchedCount={totalFilteredCount}
-            routeClusterMap={routeClusterMap}
-            selectedClusterId={selectedClusterId}
-          />
-        </div>
-
-        <aside className="workbench-side-col" aria-label="Bảng phân tích đồng bộ bên cạnh bản đồ">
-          {/* SIDE PANEL 1: AIRPORT K-MEANS CLUSTERING & 2D PCA */}
-          <section className="panel side-cluster-panel">
-            <div className="panel-heading compact-heading">
-              <div>
-                <h2>Phân cụm tuyến bay</h2>
-                <p>
-                  Chọn cụm để lọc bản đồ và danh sách chuyến bay.
-                </p>
-              </div>
-              {selectedClusterId !== null && (
-                <button
-                  type="button"
-                  className="mini-reset-btn"
-                  onClick={() => setSelectedClusterId(null)}
-                >
-                  Bỏ lọc cụm
-                </button>
-              )}
-            </div>
-
-            {centroids.length === 0 && <p>Chưa có kết quả phân cụm tuyến bay.</p>}
-            <div className="cluster-mini-grid">
-              {centroids.map(c => {
-                const active = selectedClusterId === c.cluster_id;
-                const color = CLUSTER_COLORS[c.cluster_id] || c.color_code;
-                return (
-                  <button
-                    key={c.cluster_id}
-                    type="button"
-                    className={`cluster-mini-card ${active ? "active" : ""}`}
-                    onClick={() => setSelectedClusterId(active ? null : c.cluster_id)}
-                  >
-                    <div className="cluster-mini-top">
-                      <span
-                        className="cluster-color-dot"
-                        style={{ background: color }}
-                      />
-                      <strong>Cụm {c.cluster_id}</strong>
-                      <span className="cluster-count-badge">
-                        {c.entity_count} tuyến ({c.share_pct.toFixed(0)}%)
-                      </span>
-                    </div>
-                    <div className="cluster-mini-label">{c.short_label}</div>
-                    <div className="cluster-mini-metrics">
-                      <span>Lọc các chuyến trên những tuyến thuộc cụm</span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="side-pca-box">
-              <PcaScatterChart
-                items={clusterAssignments}
-                selectedClusterId={selectedClusterId}
-                selectedEntityCode={null}
-                onSelectEntity={code => {
-                  const route = clusterAssignments.find(item => item.entity_code === code);
-                  if (route) setSelectedClusterId(route.cluster_id);
-                }}
-                height={162}
-              />
-            </div>
-          </section>
-
-          {/* SIDE PANEL 2: CARRIER DELAY CORRELATION & STATUS */}
-          <section className="panel side-delay-panel">
-            <div className="panel-heading compact-heading">
-              <div>
-                <h2>Độ trễ theo Hãng bay &amp; Trạng thái</h2>
-                <p>Thống kê thời gian chậm trễ và phân bố trạng thái chuyến bay</p>
-              </div>
-            </div>
-
-            <div className="side-status-pills">
-              {(["on_time", "moderate_delay", "severe_delay"] as const).map(st => {
-                const count = statusCounts[st] || 0;
-                const pct = totalFilteredCount
-                  ? ((count / totalFilteredCount) * 100).toFixed(0)
-                  : "0";
-                const badge = statusBadgeClass[st];
-                return (
-                  <button
-                    key={st}
-                    type="button"
-                    className={`status-pill-btn ${badge} ${flightStatus === st ? "selected" : ""}`}
-                    onClick={() => setFlightStatus(flightStatus === st ? "all" : st)}
-                  >
-                    <span>{statusLabels[st]}</span>
-                    <strong>
-                      {count} <small>({pct}%)</small>
-                    </strong>
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="compact-carrier-bars">
-              {carrierDelayBars.slice(0, 6).map(bar => {
-                const val = bar.avg_delay || 0;
-                const active = carrier === bar.code;
-                return (
-                  <button
-                    type="button"
-                    key={bar.code}
-                    className={`carrier-horiz-row ${active ? "active" : ""}`}
-                    onClick={() => setCarrier(active ? "all" : bar.code)}
-                    title={`Nhấn để lọc hãng ${bar.code}`}
-                  >
-                    <span className={`airline-mark airline-${bar.code}`}>{bar.code}</span>
-                    <div className="carrier-horiz-track">
-                      <div
-                        style={{ width: `${Math.min(100, Math.max(4, (val / 45) * 100))}%` }}
-                        className={val >= 20 ? "bar-coral" : "bar-teal"}
-                      />
-                    </div>
-                    <strong className="tabular">+{val.toFixed(1)}p</strong>
-                    <small className="tabular">({bar.flight_count})</small>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        </aside>
-      </div>
-
       {/* SERVER-SIDE SQL FLIGHTS TABLE WITH K-MEANS CLUSTERS & RAW DATA LAYER */}
-      <section className="panel predictions-panel">
+      <section className="panel predictions-panel radar-flights-table">
         <div className="panel-heading">
           <div>
             <h2>
@@ -392,7 +267,7 @@ export function FlightsView({
         )}
 
         {comparisonId !== null && <FlightDataComparison rawId={comparisonId} onClose={() => setComparisonId(null)} />}
-        <div className="table-scroll">
+        <div className="table-scroll" tabIndex={0} role="region" aria-label="Bảng chuyến bay">
           {dataLayer === "raw" ? (
             <table>
               <thead>
@@ -431,9 +306,9 @@ export function FlightsView({
                       <td><code>{r.TAIL_NUM || "—"}</code></td>
                       <td>
                         <span className="route">
-                          <strong>{r.ORIGIN}</strong> <small className="muted">({r.ORIGIN_AIRPORT_ID})</small>
+                          <strong>{r.ORIGIN || "—"}</strong>
                           <Icon name="arrow" size={14} />
-                          <strong>{r.DEST}</strong> <small className="muted">({r.DEST_AIRPORT_ID})</small>
+                          <strong>{r.DEST || "—"}</strong>
                         </span>
                       </td>
                       <td className="tabular">
@@ -492,7 +367,17 @@ export function FlightsView({
                         <span className={`airline-mark airline-${f.op_unique_carrier}`}>
                           {f.op_unique_carrier}
                         </span>
-                        <strong>{f.flight_code}</strong>
+                        <button type="button" className="radar-flight-link"
+                          aria-label={`Xem chuyến ${f.flight_code} trên radar`}
+                          onClick={event => {
+                            event.stopPropagation();
+                            setSelectedFlightKey(f.flight_key);
+                            radarStage.current?.scrollIntoView({
+                              behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+                            });
+                          }}>
+                          {f.flight_code}
+                        </button>
                         <details onClick={event => event.stopPropagation()}>
                           <summary>Xem dữ liệu đã xử lý</summary>
                           <pre className="processed-flight-json">{JSON.stringify(f, null, 2)}</pre>
@@ -671,7 +556,129 @@ export function FlightsView({
           </div>
         )}
       </section>
-      <WeatherDataComparison />
+        <details className="radar-analysis">
+          <summary>Thống kê theo cụm và hãng bay</summary>
+          <div className="workbench-side-col">
+          <section className="panel side-cluster-panel">
+            <div className="panel-heading compact-heading">
+              <div>
+                <h2>Phân cụm tuyến bay</h2>
+              </div>
+              {selectedClusterId !== null && (
+                <button
+                  type="button"
+                  className="mini-reset-btn"
+                  onClick={() => setSelectedClusterId(null)}
+                >
+                  Bỏ lọc cụm
+                </button>
+              )}
+            </div>
+
+            {centroids.length === 0 && <p>Chưa có kết quả phân cụm tuyến bay.</p>}
+            <div className="cluster-mini-grid">
+              {centroids.map(c => {
+                const active = selectedClusterId === c.cluster_id;
+                const color = CLUSTER_COLORS[c.cluster_id] || c.color_code;
+                return (
+                  <button
+                    key={c.cluster_id}
+                    type="button"
+                    className={`cluster-mini-card ${active ? "active" : ""}`}
+                    aria-pressed={active}
+                    onClick={() => setSelectedClusterId(active ? null : c.cluster_id)}
+                  >
+                    <div className="cluster-mini-top">
+                      <span
+                        className="cluster-color-dot"
+                        style={{ background: color }}
+                      />
+                      <strong>Cụm {c.cluster_id}</strong>
+                      <span className="cluster-count-badge">
+                        {c.entity_count} tuyến ({c.share_pct.toFixed(0)}%)
+                      </span>
+                    </div>
+                    <div className="cluster-mini-label">{c.short_label}</div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <details className="side-pca-box">
+              <summary>Xem biểu đồ PCA</summary>
+              <PcaScatterChart
+                items={clusterAssignments}
+                selectedClusterId={selectedClusterId}
+                selectedEntityCode={null}
+                onSelectEntity={code => {
+                  const route = clusterAssignments.find(item => item.entity_code === code);
+                  if (route) setSelectedClusterId(route.cluster_id);
+                }}
+                height={162}
+              />
+            </details>
+          </section>
+
+          <section className="panel side-delay-panel">
+            <div className="panel-heading compact-heading">
+              <div>
+                <h2>Độ trễ theo hãng bay</h2>
+              </div>
+            </div>
+
+            <div className="side-status-pills">
+              {(["on_time", "moderate_delay", "severe_delay"] as const).map(st => {
+                const count = statusCounts[st] || 0;
+                const pct = totalFilteredCount
+                  ? ((count / totalFilteredCount) * 100).toFixed(0)
+                  : "0";
+                const badge = statusBadgeClass[st];
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    className={`status-pill-btn ${badge} ${flightStatus === st ? "selected" : ""}`}
+                    aria-pressed={flightStatus === st}
+                    onClick={() => setFlightStatus(flightStatus === st ? "all" : st)}
+                  >
+                    <span>{statusLabels[st]}</span>
+                    <strong>
+                      {count} <small>({pct}%)</small>
+                    </strong>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="compact-carrier-bars">
+              {carrierDelayBars.slice(0, 6).map(bar => {
+                const val = bar.avg_delay || 0;
+                const active = carrier === bar.code;
+                return (
+                  <button
+                    type="button"
+                    key={bar.code}
+                    className={`carrier-horiz-row ${active ? "active" : ""}`}
+                    aria-pressed={active}
+                    onClick={() => setCarrier(active ? "all" : bar.code)}
+                    title={`Nhấn để lọc hãng ${bar.code}`}
+                  >
+                    <span className={`airline-mark airline-${bar.code}`}>{bar.code}</span>
+                    <div className="carrier-horiz-track">
+                      <div
+                        style={{ width: `${Math.min(100, Math.max(4, (val / 45) * 100))}%` }}
+                        className={val >= 20 ? "bar-coral" : "bar-teal"}
+                      />
+                    </div>
+                    <strong className="tabular">+{val.toFixed(1)}p</strong>
+                    <small className="tabular">({bar.flight_count})</small>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+        </details>
     </>
   );
 }

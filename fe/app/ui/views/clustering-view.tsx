@@ -77,34 +77,35 @@ export function ClusteringView({
       {clusteringMeta?.total_airports === 1 && (
         <p className="analytics-status">Dữ liệu đủ điều kiện hiện chỉ có một sân bay xuất phát. Chọn Tuyến bay để xem kết quả theo từng chặng.</p>
       )}
-      <section className="metrics" aria-label="Chỉ số phân cụm K-Means">
+      <section className="metrics metrics-strip" aria-label="Chỉ số phân cụm K-Means">
         <Metric
           title="Chuyến dùng để phân cụm"
-          value={clusteringMeta ? number(clusteringMeta.source_flights_count) : "—"}
+          value={clusteringMeta?.source_flights_count ?? "—"}
           unit="chuyến"
           icon="cluster"
           note={clusteringMeta ? `K-Means · ${clusteringMeta.n_clusters} cụm` : "Đang chờ kết quả"}
           color="teal"
         />
         <Metric
-          title="Chỉ số Silhouette Score"
-          value={(clusteringMeta?.silhouette_score ?? 0).toFixed(4)}
+          title="Điểm Silhouette"
+          value={clusteringMeta?.silhouette_score ?? "—"}
+          decimals={4}
           unit=""
           icon="spark"
-          note={`Inertia: ${(clusteringMeta?.inertia ?? 0).toFixed(1)} · Model: ${clusteringMeta?.run?.model_version || "v1.0"}`}
+          note={clusteringMeta ? `Inertia: ${clusteringMeta.inertia?.toFixed(1) ?? "—"} · Model: ${clusteringMeta.run?.model_version || "v1.0"}` : "Đang chờ kết quả"}
           color="purple"
         />
         <Metric
-          title="Tổng Sân bay đã phân cụm"
-          value={number(clusteringMeta?.total_airports ?? 0)}
+          title="Sân bay đã phân cụm"
+          value={clusteringMeta?.total_airports ?? "—"}
           unit="sân bay"
           icon="globe"
           note="Tổng hợp từ toàn bộ dữ liệu chuyến bay"
           color="blue"
         />
         <Metric
-          title="Tổng Tuyến bay đã phân cụm"
-          value={number(clusteringMeta?.total_routes ?? 0)}
+          title="Tuyến bay đã phân cụm"
+          value={clusteringMeta?.total_routes ?? "—"}
           unit="tuyến"
           icon="plane"
           note={`Từ ${number(clusteringMeta?.source_flights_count ?? 0)} lượt bay đã ghi nhận`}
@@ -116,15 +117,16 @@ export function ClusteringView({
         <section className="panel">
           <div className="panel-heading">
             <div>
-              <h2>Bản đồ Tương quan &amp; Không gian Đặc trưng</h2>
+              <h2>Phân bố cụm theo PCA</h2>
               <p>
                 Trực quan hóa mức độ tương đồng và phân bố của từng {clusterEntityType === "airport" ? "sân bay" : "tuyến bay"}
               </p>
             </div>
-            <div className="segmented">
+            <div className="segmented" role="group" aria-label="Loại phân cụm">
               <button
                 type="button"
                 className={clusterEntityType === "airport" ? "selected" : ""}
+                aria-pressed={clusterEntityType === "airport"}
                 onClick={() => {
                   setClusterEntityType("airport");
                   setSelectedClusterId(null);
@@ -135,6 +137,7 @@ export function ClusteringView({
               <button
                 type="button"
                 className={clusterEntityType === "route" ? "selected" : ""}
+                aria-pressed={clusterEntityType === "route"}
                 onClick={() => {
                   setClusterEntityType("route");
                   setSelectedClusterId(null);
@@ -144,21 +147,19 @@ export function ClusteringView({
               </button>
             </div>
           </div>
-          <div style={{ padding: "0 0 16px" }}>
             <PcaScatterChart
               items={entities}
               selectedClusterId={selectedClusterId}
               selectedEntityCode={null}
-              height={310}
+              height={190}
             />
-          </div>
         </section>
 
         <section className="panel">
           <div className="panel-heading">
             <div>
-              <h2>Nhóm đặc trưng vận hành</h2>
-              <p>Chọn từng nhóm để xem chi tiết danh sách bên dưới</p>
+              <h2>Đặc trưng từng cụm</h2>
+              <p>Chọn cụm để lọc biểu đồ và bảng.</p>
             </div>
             {selectedClusterId !== null && (
               <button
@@ -171,51 +172,51 @@ export function ClusteringView({
             )}
           </div>
           <div className="centroid-detail-list">
+            {entities.length === 0 && <p className="analytics-empty">Chưa có cụm cho loại đang chọn.</p>}
             {centroids.map(c => {
               const count = entities.filter(item => item.cluster_id === c.cluster_id).length;
               if (!count) return null;
               const active = selectedClusterId === c.cluster_id;
               const color = CLUSTER_COLORS[c.cluster_id] || c.color_code;
               return (
-                <article
+                <button
+                  type="button"
                   key={c.cluster_id}
                   className={`centroid-detail-card ${active ? "active" : ""}`}
+                  aria-pressed={active}
                   onClick={() => setSelectedClusterId(active ? null : c.cluster_id)}
                 >
-                  <div className="centroid-detail-header">
+                  <span className="centroid-detail-header">
                     <span className="cluster-color-dot" style={{ background: color }} />
                     <strong>{c.cluster_name}</strong>
                     <span className="cluster-count-badge">
                       {count} {clusterEntityType === "airport" ? "sân bay" : "tuyến"} ({(count * 100 / entities.length).toFixed(1)}%)
                     </span>
-                  </div>
-                  <p>{c.interpretation}</p>
-                  <div className="centroid-stat-row">
+                  </span>
+                  <span className="centroid-description">{c.interpretation}</span>
+                  <span className="centroid-stat-row">
                     <span>Chuyến TB: <b>{c.avg_flights.toFixed(1)}</b></span>
                     <span>Cự ly TB: <b>{Math.round(c.avg_distance)} dặm</b></span>
                     <span>Trễ TB: <b>{c.avg_delay_minutes.toFixed(1)}p</b></span>
                     <span>Tỷ lệ trễ: <b>{c.delay_rate_pct.toFixed(1)}%</b></span>
-                  </div>
-                </article>
+                  </span>
+                </button>
               );
             })}
           </div>
         </section>
       </div>
 
-      <section className="panel predictions-panel">
+      <section className="panel predictions-panel cluster-assignments-table">
         <div className="panel-heading">
           <div>
             <h2>
-              Bảng Gán Cụm Chi tiết ({clusterEntityType === "airport" ? "Sân bay" : "Tuyến bay"}){" "}
+              Bảng gán cụm · {clusterEntityType === "airport" ? "Sân bay" : "Tuyến bay"}{" "}
               <span className="count-pill">{filteredAssignments.length}</span>
             </h2>
-            <p>
-              Dữ liệu truy vấn từ bảng PostgreSQL <code>cluster_assignments</code> kèm xác suất thuộc từng cụm (Soft Membership)
-            </p>
           </div>
         </div>
-        <div className="table-scroll">
+        <div className="table-scroll" tabIndex={0} role="region" aria-label="Bảng gán cụm">
           <table>
             <thead>
               <tr>
@@ -231,6 +232,9 @@ export function ClusteringView({
               </tr>
             </thead>
             <tbody>
+              {paginatedAssignments.length === 0 && (
+                <tr><td colSpan={9}>Chưa có kết quả gán cụm.</td></tr>
+              )}
               {paginatedAssignments.map(a => (
                 <tr key={`${a.entity_type}-${a.entity_code}`}>
                   <td>
@@ -256,7 +260,7 @@ export function ClusteringView({
                   <td className="tabular">{a.flight_count}</td>
                   <td className="tabular">{a.route_count}</td>
                   <td className="tabular">{Math.round(a.avg_distance)} dặm</td>
-                  <td className="tabular">+{a.avg_delay_minutes.toFixed(1)}p</td>
+                  <td className="tabular">{a.avg_delay_minutes > 0 ? "+" : ""}{a.avg_delay_minutes.toFixed(1)} phút</td>
                   <td className="tabular">{a.delay_rate_pct.toFixed(1)}%</td>
                   <td className="tabular">
                     ({a.pca_x.toFixed(2)}, {a.pca_y.toFixed(2)})
