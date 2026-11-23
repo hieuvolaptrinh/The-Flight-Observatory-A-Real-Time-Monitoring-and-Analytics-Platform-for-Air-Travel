@@ -52,9 +52,9 @@ Khi sửa `.env`, chạy `docker compose up -d ingestion` để tạo lại cont
 
 Thiếu key vẫn khởi động được và `/providers` báo nguồn chưa sẵn sàng. Tải lại trang và đổi bộ lọc chỉ đọc dữ liệu đã lưu. Scheduler backend là điểm khởi chạy lượt thu thập AirLabs và OpenWeather.
 
-### EC2 với một gateway HTTP
+### EC2 với Nginx HTTPS trên host
 
-Dùng `docker-compose.yml` để build các service ngay trên EC2. File `docker-compose.edge.yml` chỉ publish cổng `80` của gateway. Frontend, PostgreSQL và các backend dùng mạng Docker nội bộ.
+Dùng `docker-compose.yml` để build các service ngay trên EC2. File `docker-compose.edge.yml` chỉ publish gateway tại `127.0.0.1:3000`. Nginx trên host nhận cổng `80/443`, kết thúc TLS rồi chuyển request vào gateway. Frontend, PostgreSQL và các backend dùng mạng Docker nội bộ.
 
 ```bash
 cd ~/flight-observatory/backend
@@ -62,15 +62,15 @@ dc=(docker compose -f docker-compose.yml -f docker-compose.edge.yml)
 "${dc[@]}" build
 ```
 
-Nếu Nginx cũ trên EC2 đang giữ cổng `80`, dừng nó bằng `sudo systemctl stop nginx` sau khi build thành công. Sau đó khởi động stack với cùng Compose project để dùng lại volume database và model:
+Khởi động stack với cùng Compose project để dùng lại volume database và model. Giữ Nginx trên host hoạt động:
 
 ```bash
 "${dc[@]}" up -d --no-build --wait --wait-timeout 180
-curl -fsS -o /dev/null http://127.0.0.1/
-curl -fsS http://127.0.0.1/api/ingestion/health
+curl -fsS -o /dev/null http://127.0.0.1:3000/
+curl -fsS http://127.0.0.1:3000/api/ingestion/health
 ```
 
-Sau khi kiểm tra web và API qua địa chỉ public, dùng `sudo systemctl disable nginx` nếu Nginx trên host chỉ phục vụ dự án này.
+Làm theo [hướng dẫn HTTPS](../nginx/README.md) để trỏ DNS, lấy chứng chỉ và cài cấu hình host cho `plane-delay.vndtech.vn` và `api.plane-delay.vndtech.vn`.
 
 Các lần cập nhật sau dùng `docker compose -f docker-compose.yml -f docker-compose.edge.yml up -d --build --wait`.
 

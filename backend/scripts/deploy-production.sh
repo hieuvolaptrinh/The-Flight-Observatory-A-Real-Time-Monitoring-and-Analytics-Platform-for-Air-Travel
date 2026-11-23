@@ -41,7 +41,7 @@ verify_health() {
   for path in / /api/ingestion/health /api/analytics/health /api/clustering/health /api/prediction/health; do
     echo "[health] $path"
     curl --fail --silent --show-error --retry 5 --retry-delay 3 --retry-connrefused \
-      --max-time 20 --output /dev/null "http://127.0.0.1$path"
+      --max-time 20 --output /dev/null "http://127.0.0.1:3000$path"
   done
 }
 

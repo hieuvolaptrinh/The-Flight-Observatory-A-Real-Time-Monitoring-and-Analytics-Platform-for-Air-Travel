@@ -125,7 +125,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git archive --format=tar.gz --output=release.tar.gz HEAD backend fe
+          git archive --format=tar.gz --output=release.tar.gz HEAD backend fe nginx
           scp -i ~/.ssh/deploy_key -P "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes \
             release.tar.gz "$DEPLOY_USER@$DEPLOY_HOST:flight-observatory-$RELEASE_ID.tar.gz"
       - name: Deploy mounted backend source and verify web + API health on EC2
