@@ -1,0 +1,48 @@
+# Read backend code from the host; keep Python dependencies in the images.
+# Combine with docker-compose.yml and docker-compose.edge.yml on EC2.
+services:
+  ingestion:
+    image: flight-delay-backend-ingestion:latest
+    volumes:
+      - type: bind
+        source: ./ingestion/app
+        target: /service/app
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./ingestion/db/raw_schema.sql
+        target: /service/db/raw_schema.sql
+        read_only: true
+        bind:
+          create_host_path: false
+
+  analytics:
+    image: flight-delay-backend-analytics:latest
+    volumes:
+      - type: bind
+        source: ./analytics/app
+        target: /service/app
+        read_only: true
+        bind:
+          create_host_path: false
+
+  clustering:
+    image: flight-delay-backend-clustering:latest
+    volumes:
+      - type: bind
+        source: ./clustering/app
+        target: /service/app
+        read_only: true
+        bind:
+          create_host_path: false
+
+  prediction:
+    image: flight-delay-backend-prediction:latest
+    volumes:
+      - type: bind
+        source: ./prediction/app
+        target: /service/app
+        read_only: true
+        bind:
+          create_host_path: false

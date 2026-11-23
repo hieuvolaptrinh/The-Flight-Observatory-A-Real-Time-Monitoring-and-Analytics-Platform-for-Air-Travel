@@ -1,0 +1,4 @@
+# Shell scripts are executed inside Linux containers and over SSH.
+*.sh text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

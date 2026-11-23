@@ -1,0 +1,139 @@
+name: CI/CD
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Stage 1: validate source and Compose before building application images.
+  validate:
+    name: 'Stage 1 - Validate (lint + Compose)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: fe/package-lock.json
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: fe
+      - name: Lint frontend source
+        run: npm run lint
+        working-directory: fe
+      - name: Validate production Compose configuration
+        run: docker compose -f backend/docker-compose.yml -f backend/docker-compose.edge.yml -f backend/docker-compose.source.yml config --quiet
+
+  # Stage 2: Dockerfile runs npm ci + next build, including TypeScript validation.
+  frontend:
+    name: 'Stage 2 - Build frontend image'
+    needs: [validate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build frontend production image
+        run: docker build --tag flight-observatory-frontend:ci ./fe
+
+  # Stage 3: validate the other five Docker images in parallel.
+  docker:
+    name: 'Stage 3 - Docker (${{ matrix.service }})'
+    needs: [frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: gateway
+            context: backend/gateway
+          - service: ingestion
+            context: backend/ingestion
+          - service: analytics
+            context: backend/analytics
+          - service: clustering
+            context: backend/clustering
+          - service: prediction
+            context: backend/prediction
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build image
+        run: docker build --tag flight-observatory-${{ matrix.service }}:ci ./${{ matrix.context }}
+
+  # Stage 4: deploy only main; develop and all pull requests stop after CI.
+  deploy:
+    name: 'Stage 4 - Deploy production + health check'
+    needs: [docker]
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.event_name != 'pull_request' &&
+      vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production
+    concurrency:
+      group: flight-observatory-production
+      cancel-in-progress: false
+    env:
+      DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+      DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+      DEPLOY_PORT: ${{ vars.DEPLOY_PORT || '22' }}
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+      DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+      RELEASE_ID: ${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Configure SSH
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in DEPLOY_HOST DEPLOY_USER DEPLOY_SSH_KEY DEPLOY_KNOWN_HOSTS; do
+            if [[ -z "${!name}" ]]; then echo "::error::Missing $name"; exit 1; fi
+          done
+          [[ "$DEPLOY_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "$DEPLOY_USER" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]]
+          [[ "$DEPLOY_PORT" =~ ^[0-9]+$ ]]
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/deploy_key ~/.ssh/known_hosts
+      - name: Upload backend and frontend source from the exact commit
+        shell: bash
+        run: |
+          set -euo pipefail
+          git archive --format=tar.gz --output=release.tar.gz HEAD backend fe
+          scp -i ~/.ssh/deploy_key -P "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            release.tar.gz "$DEPLOY_USER@$DEPLOY_HOST:flight-observatory-$RELEASE_ID.tar.gz"
+      - name: Deploy mounted backend source and verify web + API health on EC2
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/deploy_key -p "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "$DEPLOY_USER@$DEPLOY_HOST" "bash -s -- '$RELEASE_ID'" < backend/scripts/deploy-production.sh
+      - name: Remove runner SSH key
+        if: always()
+        run: rm -f ~/.ssh/deploy_key
