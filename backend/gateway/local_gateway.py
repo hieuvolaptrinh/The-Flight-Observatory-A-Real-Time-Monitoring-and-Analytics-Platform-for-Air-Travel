@@ -9,9 +9,10 @@ Mirrors the backend API routes of backend/gateway/default.conf.template (Nginx):
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 import httpx
 
 UPSTREAMS = {
@@ -21,7 +22,13 @@ UPSTREAMS = {
     "prediction": os.getenv("PREDICTION_UPSTREAM", "http://127.0.0.1:2007"),
 }
 
-app = FastAPI(title="Flight Observatory API Gateway", version="1.0.0")
+app = FastAPI(title="Flight Observatory API Gateway", version="1.0.0", docs_url=None)
+
+
+@app.get("/docs", include_in_schema=False)
+@app.get("/docs/", include_in_schema=False)
+async def api_docs():
+    return FileResponse(Path(__file__).with_name("docs.html"), media_type="text/html")
 
 app.add_middleware(
     CORSMiddleware,
@@ -37,9 +44,11 @@ async def health():
 
 
 @app.get("/")
+@app.get("/api")
 async def root():
     return {
         "service": "gateway",
+        "docs_url": "/docs",
         "docs": [
             "/api/ingestion/docs",
             "/api/analytics/docs",
@@ -79,6 +88,11 @@ async def proxy_service(service: str, path: str, request: Request):
                 content=body,
                 headers=headers,
             )
+        if path == "openapi.json" and resp.status_code == 200:
+            schema = resp.json()
+            # Local services may use ROOT_PATH=''; requests must still go through this gateway.
+            schema["servers"] = [{"url": f"/api/{service}"}]
+            return JSONResponse(schema)
         return Response(
             content=resp.content,
             status_code=resp.status_code,

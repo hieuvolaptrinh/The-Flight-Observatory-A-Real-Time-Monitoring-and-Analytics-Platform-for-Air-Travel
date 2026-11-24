@@ -39,7 +39,7 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
 
     app = FastAPI(
         title="Flight Clustering Service",
-        description="Clusters US airports and flight routes with KMeans + PCA, persists centroids & cluster labels to DB.",
+        description='Phân nhóm sân bay và tuyến bay bằng KMeans, StandardScaler và PCA. Đọc kết quả đã lưu từ DB; /run thực hiện phân cụm, /train huấn luyện lại artifact model.',
         version="1.1.0",
         root_path=settings.root_path,
         lifespan=lifespan,
@@ -52,8 +52,12 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
         allow_headers=["*"],
     )
 
-    @app.get("/health", tags=["operations"])
+    @app.get("/health", tags=["operations"], summary='Kiểm tra service phân cụm')
     async def health():
+        """
+        Trả trạng thái tiến trình, cấu hình scheduler, loại storage và đường dẫn model. Không thực
+        hiện phân cụm và không xác nhận model đã sẵn sàng.
+        """
         runner: JobRunner = app.state.runner
         return {
             "status": "ok",
@@ -64,8 +68,8 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
             "model_path": settings.model_path,
         }
 
-    @app.get("/results", response_model=Results, tags=["results"])
-    @app.get("/clusters", response_model=Results, tags=["results"])
+    @app.get("/results", response_model=Results, tags=["results"], summary='Xem kết quả phân cụm đã lưu')
+    @app.get("/clusters", response_model=Results, tags=["results"], summary='Xem kết quả phân cụm đã lưu')
     async def results(
         entity_type: Literal["airport", "route"] = Query(
             default="airport",
@@ -75,22 +79,35 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
             default=None,
             ge=0,
             le=9,
-            description="Optional filter by semantic cluster_id (0..3)",
+            description="Lọc theo cluster_id từ kết quả đã lưu; bỏ trống để xem mọi cụm. Mã cụm phụ thuộc model, tham số nhận 0..9.",
         ),
     ):
+        """
+        Đọc lần phân cụm gần nhất từ DB. entity_type=airport xem sân bay; route xem tuyến bay.
+        cluster_id lọc mã cụm trong lần chạy. Kết quả gồm các thực thể và metadata như centroid,
+        radar và chất lượng model khi có. /results và /clusters tương đương; không chạy lại model.
+        """
         runner: JobRunner = app.state.runner
         return await asyncio.to_thread(runner.get_results, entity_type=entity_type, cluster_id=cluster_id)
 
-    @app.delete("/clusters", tags=["operations"])
+    @app.delete("/clusters", tags=["operations"], summary='Xóa toàn bộ kết quả phân cụm')
     async def clear_clusters():
-        """Delete clustering results from DB (Demo step: clear DB -> Web shows missing -> POST /run recovers without training)."""
+        """
+        THAO TÁC XÓA: xóa các phân công cụm, centroid và lịch sử lần phân cụm khỏi DB. Không xóa
+        artifact model. Có thể tạo lại kết quả bằng POST /run khi dữ liệu và model sẵn sàng.
+        """
         runner: JobRunner = app.state.runner
         deleted = await asyncio.to_thread(runner.pipeline.repository.clear_all)
         return {"status": "cleared", "deleted_records": deleted}
 
-    @app.post("/train", tags=["operations"])
+    @app.post("/train", tags=["operations"], summary='Huấn luyện và lưu lại model phân cụm')
     async def train_model():
-        """Explicitly re-train and save the KMeans + PCA model bundle to disk."""
+        """
+        Huấn luyện KMeans cùng StandardScaler/PCA từ dữ liệu nguồn theo cấu hình và ghi artifact
+        model ra đĩa. Trả phiên bản, số cụm, silhouette score và thời điểm train. Cần đủ dữ liệu hợp
+        lệ; thao tác có thể tốn thời gian. Gọi POST /run sau đó để cập nhật kết quả phân cụm trong
+        DB.
+        """
         bundle = await asyncio.to_thread(train_and_save_model, settings)
         return {
             "status": "trained",
@@ -101,12 +118,22 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
             "trained_at": bundle["trained_at"],
         }
 
-    @app.get("/jobs/latest", response_model=Job | None, tags=["operations"])
+    @app.get("/jobs/latest", response_model=Job | None, tags=["operations"], summary='Xem job gần nhất')
     async def latest_job():
+        """
+        Trả job gần nhất trong tiến trình hiện tại: trạng thái, thời điểm bắt đầu/kết thúc và lỗi
+        nếu có. Trả null khi chưa chạy job; lịch sử này không tồn tại qua lần khởi động lại.
+        """
         return app.state.runner.latest
 
-    @app.post("/run", response_model=Job, tags=["operations"])
+    @app.post("/run", response_model=Job, tags=["operations"], summary='Chạy phân cụm và lưu kết quả')
     async def run():
+        """
+        Chạy KMeans/PCA để gán cụm sân bay và tuyến, tính centroid/radar cùng trọng số thành viên
+        rồi lưu kết quả DB. Chế độ live cần artifact model có sẵn; không tự train. Trả job sau khi
+        hoàn tất; đọc /clusters để xem kết quả và lý do chưa sẵn sàng như model_missing hoặc
+        insufficient_airports. Trả 409 khi job đã chạy, 500 khi pipeline lỗi.
+        """
         try:
             return await app.state.runner.run_once()
         except JobAlreadyRunning as exc:

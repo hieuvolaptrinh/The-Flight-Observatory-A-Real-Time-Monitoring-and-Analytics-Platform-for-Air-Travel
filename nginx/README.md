@@ -115,8 +115,9 @@ curl -fsS https://plane-delay.vndtech.vn/api/ingestion/health
 curl -i -X POST https://api.plane-delay.vndtech.vn/api/ingestion/health
 ```
 
-Lệnh cuối phải trả 403 do chính sách public chỉ đọc. Mở Swagger tại:
-https://api.plane-delay.vndtech.vn/api/ingestion/docs
+Lệnh cuối phải trả 403 do chính sách public chỉ đọc. Mở Swagger tổng tại:
+https://api.plane-delay.vndtech.vn/docs (dropdown chọn Ingestion, Analytics, Clustering, Prediction).
+Các trang Swagger riêng tại `/api/{service}/docs` vẫn dùng được.
 
 ## 6. Gia hạn tự động
 
@@ -142,6 +143,7 @@ ssh -N -L 13000:127.0.0.1:3000 USER@EC2_IP
 
 Mở http://localhost:13000 để dùng giao diện và request ghi qua tunnel.
 FE mặc định gọi `/api` cùng origin nên request admin cũng đi qua tunnel.
+Mở http://localhost:13000/docs để thử POST/DELETE trong Swagger tổng qua tunnel.
 
 ## Các lần cập nhật sau
 

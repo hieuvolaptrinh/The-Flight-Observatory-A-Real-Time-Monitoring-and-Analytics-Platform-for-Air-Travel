@@ -6,10 +6,10 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, StrictBool
+from pydantic import BaseModel, Field, StrictBool
 
 from app.config import Settings
-from app.jobs import JobRunner
+from app.jobs import JobAlreadyRunning, JobRunner
 from app.pipeline import Pipeline
 from app.schemas import Job, Results
 from app.live_store import LiveStore
@@ -18,7 +18,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 
 
 class SchedulerUpdate(BaseModel):
-    enabled: StrictBool
+    enabled: StrictBool = Field(description="true bật lịch ingestion, false tắt lịch; không hủy lượt đang chạy.", examples=[False])
 
 
 def schedule_estimates(flight, previous):
@@ -57,7 +57,7 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
 
     app = FastAPI(
         title="Flight Ingestion Service",
-        description="Archives API responses in the raw database before normalizing flights and weather into the processed database.",
+        description='Thu thập AirLabs/OpenWeather, lưu response vào raw database trước khi chuẩn hóa chuyến bay và thời tiết vào processed database. Các GET đọc dữ liệu đã lưu; POST /run có thể gọi nhà cung cấp và tiêu ngân sách API.',
         version="1.1.0",
         root_path=settings.root_path,
         lifespan=lifespan,
@@ -81,8 +81,13 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
             "job_running": runner.latest is not None and runner.latest.status == "running",
         }
 
-    @app.get("/health", tags=["operations"])
+    @app.get("/health", tags=["operations"], summary='Kiểm tra service và lịch nạp dữ liệu')
     async def health():
+        """
+        Trả trạng thái tiến trình, lịch ingestion, thời gian chờ lượt kế tiếp, job đang chạy và
+        trạng thái nguồn gần nhất. Không gọi AirLabs/OpenWeather và không phải phép kiểm tra kết nối
+        DB đầy đủ.
+        """
         runner: JobRunner = app.state.runner
         return {
             "status": "ok",
@@ -94,29 +99,52 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
             "raw_database": runner.pipeline.raw_store.database_name,
         }
 
-    @app.post("/scheduler", tags=["operations"])
+    @app.post("/scheduler", tags=["operations"], summary='Bật hoặc tắt nạp dữ liệu tự động')
     async def update_scheduler(update: SchedulerUpdate):
+        """
+        Gửi enabled=true để bật hoặc enabled=false để tắt scheduler. Lựa chọn được lưu trong DB để
+        dùng sau khi khởi động lại. Tắt lịch không hủy job đang chạy; bật lại vẫn tuân thủ khoảng
+        cách tối thiểu giữa các lượt. Đây là thao tác ghi.
+        """
         runner: JobRunner = app.state.runner
         await runner.set_scheduler_enabled(update.enabled)
         return scheduler_status(runner)
 
-    @app.get("/providers", tags=["operations"])
+    @app.get("/providers", tags=["operations"], summary='Xem trạng thái và ngân sách nhà cung cấp')
     async def providers():
+        """
+        Đọc trạng thái ingestion đã cache cùng bộ đếm sử dụng AirLabs/OpenWeather trong DB. Không
+        gọi nhà cung cấp để lấy quota trực tiếp; số đếm chỉ phản ánh request ứng dụng đã theo dõi.
+        """
         store = app.state.runner.pipeline.providers.store
         status, _ = await asyncio.to_thread(store.cached, "ingestion_status")
         return {"status": status, "usage": await asyncio.to_thread(store.usage)}
 
-    @app.get("/raw", tags=["results"])
+    @app.get("/raw", tags=["results"], summary='Xem chuyến bay raw đã lưu')
     async def raw_flights(cursor: int = Query(0, ge=0), window_size: int = Query(12, ge=1, le=100)):
+        """
+        Đọc các dòng gốc trong raw database, mới nhất trước, kèm trạng thái xử lý và liên kết
+        processed. cursor là số dòng bỏ qua (offset), không phải raw_id; window_size là kích thước
+        trang. Không gọi lại AirLabs.
+        """
         return await asyncio.to_thread(app.state.runner.pipeline.raw_store.flights, cursor, window_size)
 
-    @app.get("/raw/batches", tags=["results"])
+    @app.get("/raw/batches", tags=["results"], summary='Liệt kê các response schedules gần nhất')
     async def raw_flight_batches(limit: int = Query(20, ge=1, le=50)):
+        """
+        Trả tối đa limit bản response schedules đã lưu để chọn response_id và xem dữ liệu raw theo
+        từng response.
+        """
         rows = await asyncio.to_thread(app.state.runner.pipeline.raw_store.flight_batches, limit)
         return {"items": rows}
 
-    @app.get("/poll/latest", tags=["results"])
+    @app.get("/poll/latest", tags=["results"], summary='Đối chiếu lượt nạp schedules mới nhất')
     async def latest_schedule_poll():
+        """
+        Đọc batch AirLabs mới nhất và các dòng raw/processed tương ứng. So sánh giờ ước tính với
+        lượt trước để đánh dấu thay đổi; ưu tiên bản ghi cập nhật hoặc mới. Khi chưa có batch, trả
+        batch=null cùng các danh sách rỗng.
+        """
         active = app.state.runner.pipeline
 
         def read():
@@ -165,9 +193,13 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
 
         return await asyncio.to_thread(read)
 
-    @app.get("/raw/batches/{response_id}", tags=["results"])
+    @app.get("/raw/batches/{response_id}", tags=["results"], summary='Xem dữ liệu raw trong một response')
     async def raw_flight_batch(response_id: str, offset: int = Query(0, ge=0),
                                limit: int = Query(5, ge=1, le=100)):
+        """
+        Dùng response_id từ GET /raw/batches để phân trang các dòng raw bằng offset/limit.
+        has_processed cho biết bản ghi processed liên kết còn tồn tại trong DB hiện tại.
+        """
         active = app.state.runner.pipeline
 
         def read():
@@ -188,8 +220,13 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
 
         return await asyncio.to_thread(read)
 
-    @app.get("/raw/{raw_id}/comparison", tags=["results"])
+    @app.get("/raw/{raw_id}/comparison", tags=["results"], summary='So sánh một dòng raw với processed hiện tại')
     async def compare_flight(raw_id: int):
+        """
+        Dùng raw_id từ danh sách raw để xem dữ liệu gốc, bản chuẩn hóa và đối chiếu từng trường.
+        matches_current_source cho biết processed còn trỏ tới đúng response và dòng raw này. Trả 404
+        nếu raw_id không tồn tại.
+        """
         active = app.state.runner.pipeline
         def read():
             raw = active.raw_store.flight(raw_id)
@@ -223,8 +260,12 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
                 "departure_delay_minutes": actual_delay}
         return await asyncio.to_thread(read)
 
-    @app.get("/weather", tags=["results"])
+    @app.get("/weather", tags=["results"], summary='Xem thời tiết raw và processed')
     async def weather(limit: int = Query(12, ge=1, le=100)):
+        """
+        Trả các quan trắc thời tiết sân bay đã lưu, mới nhất trước, kèm response raw liên kết. limit
+        giới hạn số quan trắc. Không gửi request OpenWeather mới.
+        """
         active = app.state.runner.pipeline
         def read():
             store = LiveStore(active.repository)
@@ -240,8 +281,8 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
             return {"items": items}
         return await asyncio.to_thread(read)
 
-    @app.get("/results", response_model=Results, tags=["results"])
-    @app.get("/flights", response_model=Results, tags=["results"])
+    @app.get("/results", response_model=Results, tags=["results"], summary='Tra cứu chuyến bay đã chuẩn hóa')
+    @app.get("/flights", response_model=Results, tags=["results"], summary='Tra cứu chuyến bay đã chuẩn hóa')
     async def results(
         origin: str | None = Query(default=None, description="Filter by origin airport IATA code"),
         dest: str | None = Query(default=None, description="Filter by destination airport IATA code"),
@@ -256,6 +297,12 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
         overview: bool = False,
         hourly_days: int = Query(1, ge=1, le=30, description="Days ending on the latest matching flight date for hourly overview"),
     ):
+        """
+        Đọc chuyến bay đã lưu với bộ lọc sân bay, hãng, trạng thái, nguồn, cụm và từ khóa; hỗ trợ
+        sắp xếp và phân trang. overview=true bổ sung tổng quan; hourly_days chọn số ngày kết thúc ở
+        ngày bay mới nhất khớp bộ lọc. /results và /flights là hai đường dẫn cùng chức năng. Không
+        gọi nhà cung cấp. ready=false nghĩa là chưa có dữ liệu sẵn sàng.
+        """
         runner: JobRunner = app.state.runner
         return await asyncio.to_thread(
             runner.get_results,
@@ -273,15 +320,25 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
             hourly_days=hourly_days,
         )
 
-    @app.delete("/flights", tags=["operations"])
+    @app.delete("/flights", tags=["operations"], summary='Xóa dữ liệu ingestion để reset demo')
     async def clear_flights():
-        """Clear all ingested flights from DB (useful for testing/demo reset)."""
+        """
+        THAO TÁC XÓA: xóa toàn bộ ingested_flights, ingestion_batches và live_flight_details trong
+        repository. Trả số chuyến đã xóa. Dùng cho reset demo; không phải API lọc/xóa một chuyến và
+        không có bước hoàn tác trong endpoint.
+        """
         runner: JobRunner = app.state.runner
         deleted = await asyncio.to_thread(runner.pipeline.repository.clear_all)
         return {"status": "cleared", "deleted_records": deleted}
 
-    @app.post("/run", response_model=Job, tags=["operations"])
+    @app.post("/run", response_model=Job, tags=["operations"], summary='Chạy một lượt thu thập dữ liệu')
     async def run():
+        """
+        Chạy pipeline ingestion ngay và chờ hoàn tất: gọi nguồn AirLabs/OpenWeather theo cấu hình,
+        quota, cache và khoảng cách lượt nạp; lưu response raw rồi chuẩn hóa vào processed. Có thể
+        tiêu ngân sách API và ghi DB. Trả job, không trả danh sách chuyến. Trả 409 khi job đã chạy;
+        500 khi pipeline lỗi. Sau đó đọc /flights, /providers và /jobs/latest.
+        """
         runner: JobRunner = app.state.runner
         try:
             return await runner.run_once()
@@ -290,8 +347,12 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Pipeline failed: {exc}") from exc
 
-    @app.get("/jobs/latest", response_model=Job | None, tags=["operations"])
+    @app.get("/jobs/latest", response_model=Job | None, tags=["operations"], summary='Xem job gần nhất')
     async def latest_job():
+        """
+        Trả job gần nhất trong tiến trình hiện tại: trạng thái, thời điểm bắt đầu/kết thúc và lỗi
+        nếu có. Trả null khi chưa chạy job; lịch sử này không tồn tại qua lần khởi động lại.
+        """
         return app.state.runner.latest
 
     return app

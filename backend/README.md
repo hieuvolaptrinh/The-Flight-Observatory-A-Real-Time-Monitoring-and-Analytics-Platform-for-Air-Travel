@@ -41,12 +41,29 @@ docker compose logs -f --tail 100 ingestion
 `--remove-orphans` gỡ container simulator cũ thuộc cùng Compose project. Không xóa volume PostgreSQL. Không dùng `down -v` khi muốn giữ dữ liệu.
 
 - Web và API cùng origin: http://localhost:3000
+- Swagger tổng (chọn cả bốn service): http://localhost:3000/docs hoặc http://localhost:2002/docs
 - Ingestion Swagger: http://localhost:2002/api/ingestion/docs
 - Trạng thái nguồn/quota: http://localhost:2002/api/ingestion/providers
 - Chuyến bay: http://localhost:2002/api/ingestion/flights
 - Snapshot response đã lưu: http://localhost:2002/api/ingestion/raw
 
 Trong Docker, gateway Nginx nhận request web và API. Các trang và tài nguyên Next.js đi tới `frontend:3000`. Các route `/api/{service}/...` đi thẳng tới từng service trên mạng Docker. Cổng `2002` vẫn dùng được để kiểm tra API và Swagger.
+
+### Swagger tổng và cách thử API
+
+Trên EC2: https://api.plane-delay.vndtech.vn/docs. Chọn service trong dropdown, lọc endpoint rồi **Try it out → Execute**. Mỗi API có tên và mô tả tiếng Việt: dữ liệu đọc/ghi, điều kiện cần thiết và tác động khi chạy. Schema để import Postman nằm tại `/api/{service}/openapi.json`; các trang `/api/{service}/docs` riêng vẫn hoạt động.
+
+GET đọc dữ liệu đã lưu; bắt đầu bằng `/health`, sau đó xem `/flights`, `/summary`, `/clusters` hoặc `/predictions`. `ready=false` không nhất thiết là HTTP lỗi: đọc metadata để biết thiếu dữ liệu/model/snapshot. POST `/run` chạy pipeline và có thể ghi dữ liệu; riêng ingestion có thể tiêu quota nhà cung cấp. POST `/train` của clustering huấn luyện lại artifact; DELETE là thao tác xóa dữ liệu. Execute chỉ gửi một request, không chạy cả bộ test.
+
+Nginx host chặn các thao tác ghi từ Internet (403). Muốn thử POST/DELETE, dùng [SSH tunnel](../nginx/README.md#7-admin-qua-ssh-tunnel) rồi mở http://localhost:13000/docs. Trang Swagger dùng CDN jsDelivr với phiên bản cố định, nên trình duyệt cần truy cập được CDN.
+
+Trang tổng ở `gateway/docs.html`, phục vụ qua `gateway/default.conf.template` và `gateway/local_gateway.py`. Mô tả API nằm ngay cạnh endpoint trong `{service}/app/main.py`. Sau khi cập nhật code, rebuild gateway và bốn service. Với EC2, còn phải cài lại site config `nginx/nginx.conf`, kiểm tra `nginx -t` rồi reload theo hướng dẫn Nginx; chỉ rebuild Docker chưa mở được `/docs` trên domain API.
+
+Kiểm tra trang tổng và schema của bốn service, không gọi nguồn thật hoặc cần DB (môi trường đã cài `backend/requirements.txt`):
+
+```powershell
+python -m unittest discover -s backend/gateway/tests -v
+```
 
 Khi sửa `.env`, chạy `docker compose up -d ingestion` để tạo lại container với biến mới. `restart` không nạp lại cấu hình Compose. Khi sửa code, thêm `--build`.
 

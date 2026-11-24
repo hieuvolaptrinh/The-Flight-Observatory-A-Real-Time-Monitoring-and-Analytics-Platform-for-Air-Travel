@@ -3,6 +3,7 @@ FROM nginx:stable-alpine
 ENV FRONTEND_ORIGIN=http://localhost:3000
 
 COPY default.conf.template /etc/nginx/templates/default.conf.template
+COPY docs.html /usr/share/nginx/html/docs.html
 
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=5s --start-period=5s --retries=3 \

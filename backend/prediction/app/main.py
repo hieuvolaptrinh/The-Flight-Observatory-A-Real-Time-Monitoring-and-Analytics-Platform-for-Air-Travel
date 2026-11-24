@@ -39,7 +39,7 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
 
     app = FastAPI(
         title="Flight Delay Prediction & Classification Service",
-        description="Machine Learning regression (delay minutes) and classification (risk probability) with real weather features.",
+        description='Dự đoán số phút trễ và xác suất rủi ro bằng model đã huấn luyện. Đọc snapshot suy luận đã lưu; /run dùng dữ liệu lịch bay và thời tiết theo cấu hình artifact, không tự huấn luyện.',
         version="1.0.0",
         root_path=settings.root_path,
         lifespan=lifespan,
@@ -52,8 +52,12 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
         allow_headers=["*"],
     )
 
-    @app.get("/health", tags=["operations"])
+    @app.get("/health", tags=["operations"], summary='Kiểm tra service dự đoán')
     async def health():
+        """
+        Trả trạng thái tiến trình, scheduler và storage của kết quả (PostgreSQL hoặc bộ nhớ). Không
+        chạy suy luận và không xác nhận model đã sẵn sàng.
+        """
         return {
             "status": "ok", "service": settings.service_name,
             "scheduler_enabled": settings.scheduler_enabled,
@@ -61,17 +65,34 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
             "storage": app.state.runner.storage,
         }
 
-    @app.get("/results", response_model=Results, tags=["results"])
-    @app.get("/predictions", response_model=Results, tags=["results"])
+    @app.get("/results", response_model=Results, tags=["results"], summary='Xem snapshot dự đoán trễ chuyến mới nhất')
+    @app.get("/predictions", response_model=Results, tags=["results"], summary='Xem snapshot dự đoán trễ chuyến mới nhất')
     async def results():
+        """
+        Đọc snapshot suy luận gần nhất đã lưu trong PostgreSQL; khi không dùng PostgreSQL, đọc kết
+        quả trong bộ nhớ. Gồm dự đoán số phút trễ, xác suất rủi ro và metadata model theo artifact.
+        /results và /predictions tương đương; không chạy lại model. ready=false và
+        output.metadata.reason giải thích trường hợp chưa có kết quả/model/dữ liệu.
+        """
         return await app.state.runner.get_results()
 
-    @app.get("/jobs/latest", response_model=Job | None, tags=["operations"])
+    @app.get("/jobs/latest", response_model=Job | None, tags=["operations"], summary='Xem job gần nhất')
     async def latest_job():
+        """
+        Trả job gần nhất trong tiến trình hiện tại: trạng thái, thời điểm bắt đầu/kết thúc và lỗi
+        nếu có. Trả null khi chưa chạy job; lịch sử này không tồn tại qua lần khởi động lại.
+        """
         return app.state.runner.latest
 
-    @app.post("/run", response_model=Job, tags=["operations"])
+    @app.post("/run", response_model=Job, tags=["operations"], summary='Chạy suy luận dự đoán trễ chuyến')
     async def run():
+        """
+        Nạp artifact prediction_bundle.joblib và suy luận trên chuyến đủ điều kiện từ dữ liệu đã
+        lưu; đầu vào lịch bay hoặc lịch bay/thời tiết phụ thuộc artifact. Không huấn luyện model.
+        Khi sẵn sàng, ghi snapshot dự đoán vào PostgreSQL (hoặc bộ nhớ khi không cấu hình
+        PostgreSQL). Trả job khi hoàn tất; đọc /predictions để xem kết quả. Job completed vẫn có thể
+        chưa có kết quả nếu thiếu model hoặc đầu vào. Trả 409 khi job đã chạy, 500 khi pipeline lỗi.
+        """
         try:
             return await app.state.runner.run_once()
         except JobAlreadyRunning as exc:

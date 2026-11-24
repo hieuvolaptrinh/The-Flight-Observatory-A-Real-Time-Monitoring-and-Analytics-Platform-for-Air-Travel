@@ -55,9 +55,19 @@ server {
         return 200 '{"status":"ok","service":"gateway"}';
     }
 
+    location = /docs {
+        root /usr/share/nginx/html;
+        try_files /docs.html =404;
+        add_header Cache-Control "no-cache";
+    }
+
+    location = /docs/ {
+        return 308 /docs$is_args$args;
+    }
+
     location = /api {
         default_type application/json;
-        return 200 '{"service":"gateway","docs":["/api/ingestion/docs","/api/analytics/docs","/api/clustering/docs","/api/prediction/docs"]}';
+        return 200 '{"service":"gateway","docs_url":"/docs","docs":["/api/ingestion/docs","/api/analytics/docs","/api/clustering/docs","/api/prediction/docs"]}';
     }
 
     location = /api/analytics {

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Flight Observatory — API Explorer</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui.css">
+  <style>
+    body { margin: 0; background: #fafafa; color: #253347; font-family: system-ui, sans-serif; }
+    header { max-width: 1460px; margin: auto; padding: 24px 20px; }
+    h1 { margin: 0 0 12px; font-size: 26px; }
+    p { line-height: 1.6; margin: 8px 0; }
+    a { color: #1557a0; }
+    .swagger-ui .topbar .download-url-wrapper { min-width: 0; }
+    @media (max-width: 600px) {
+      .swagger-ui .topbar .topbar-wrapper { flex-wrap: wrap; gap: 12px; }
+      .swagger-ui .topbar .download-url-wrapper { flex: 1 1 100%; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Flight Observatory · API Explorer</h1>
+    <p>Chọn service ở thanh bên dưới, tìm endpoint rồi nhấn <strong>Try it out → Execute</strong> để gửi request.</p>
+    <p><strong>Luồng dữ liệu:</strong> Ingestion thu thập và lưu chuyến bay/thời tiết để Analytics tạo biểu đồ, dự báo lưu lượng; Clustering phân nhóm sân bay/tuyến; Prediction dự đoán trễ chuyến.</p>
+    <p>GET đọc dữ liệu đã lưu. POST có thể chạy pipeline, gọi nhà cung cấp hoặc huấn luyện model; DELETE xóa dữ liệu.
+      Trên domain public, Nginx chỉ cho phép GET/HEAD/OPTIONS; thao tác ghi trả 403. Dùng kết nối local hoặc SSH tunnel để thử thao tác quản trị.</p>
+    <p>Schema để import vào Postman:
+      <a href="/api/ingestion/openapi.json">Ingestion</a> ·
+      <a href="/api/analytics/openapi.json">Analytics</a> ·
+      <a href="/api/clustering/openapi.json">Clustering</a> ·
+      <a href="/api/prediction/openapi.json">Prediction</a>.
+      Execute chạy từng request, không chạy toàn bộ bộ kiểm thử.</p>
+    <noscript>Bật JavaScript để sử dụng Swagger UI.</noscript>
+    <p id="load-error" role="alert" hidden>Không tải được Swagger UI từ CDN. Kiểm tra kết nối mạng rồi tải lại trang; các liên kết schema phía trên vẫn dùng được.</p>
+  </header>
+  <div id="swagger-ui"></div>
+  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui-bundle.js"
+          onerror="document.getElementById('load-error').hidden = false"></script>
+  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.17.14/swagger-ui-standalone-preset.js"
+          onerror="document.getElementById('load-error').hidden = false"></script>
+  <script>
+    if (window.SwaggerUIBundle && window.SwaggerUIStandalonePreset) {
+      window.ui = SwaggerUIBundle({
+        dom_id: '#swagger-ui',
+        urls: [
+          { name: 'Ingestion · Thu thập dữ liệu', url: '/api/ingestion/openapi.json' },
+          { name: 'Analytics · Phân tích & lưu lượng', url: '/api/analytics/openapi.json' },
+          { name: 'Clustering · Phân nhóm', url: '/api/clustering/openapi.json' },
+          { name: 'Prediction · Dự đoán trễ chuyến', url: '/api/prediction/openapi.json' }
+        ],
+        presets: [SwaggerUIBundle.presets.apis, SwaggerUIStandalonePreset],
+        layout: 'StandaloneLayout',
+        deepLinking: true,
+        filter: true,
+        displayRequestDuration: true,
+        docExpansion: 'list',
+        validatorUrl: null
+      });
+    }
+  </script>
+</body>
+</html>
