@@ -1,7 +1,6 @@
 "use client";
 
 import { HourlyFlightStat, flightDateRange, number } from "../flight-types";
-import { Icon } from "../components/icons";
 import { Metric } from "../components/metric-card";
 import { IngestionOverview } from "../components/ingestion-overview";
 import { TrendChart } from "../components/trend-chart";
@@ -34,36 +33,38 @@ export function OverviewView({
   const onTimePct = known > 0 ? onTime * 100 / known : 0;
   return (
     <>
-      <section className="metrics" aria-label="Chỉ số tổng quan">
+      <section className="metrics metrics-strip" aria-label="Chỉ số tổng quan">
         <Metric
           title="Chuyến bay khớp bộ lọc"
-          value={number(total)}
+          value={total}
           unit="chuyến"
           icon="plane"
-          note="Từ dữ liệu chuyến bay đã lưu"
+          note="Từ lịch bay đã lưu"
         />
         <Metric
           title="Tỷ lệ chuyến bay trễ"
-          value={known > 0 ? rate.toFixed(1) : "—"}
+          value={known > 0 ? rate : "—"}
+          decimals={1}
           unit="%"
           icon="chart"
-          note="Chuyến bay trễ từ 15 phút trở lên"
+          note="Trong các chuyến biết độ trễ"
           color="coral"
         />
         <Metric
           title="Số chuyến bay trễ"
-          value={number(delayed)}
+          value={delayed}
           unit="chuyến"
           icon="clock"
-          note="Tổng hợp trực tiếp từ PostgreSQL"
+          note="Trễ từ 15 phút trở lên"
           color="blue"
         />
         <Metric
           title="Độ trễ trung bình"
-          value={known > 0 ? avg.toFixed(1) : "—"}
+          value={known > 0 ? avg : "—"}
+          decimals={1}
           unit="phút"
           icon="clock"
-          note="Trung bình các chuyến có số liệu trễ"
+          note="Tính trên chuyến có số liệu"
           color="purple"
         />
       </section>
@@ -82,7 +83,7 @@ export function OverviewView({
         <section className="panel donut-panel">
           <div className="panel-heading">
             <div>
-              <h2>Tỷ trọng Trạng thái Chuyến bay</h2>
+              <h2>Tỷ trọng trạng thái chuyến bay</h2>
               <p>Tỷ lệ trong các chuyến biết độ trễ</p>
             </div>
           </div>
@@ -102,10 +103,6 @@ export function OverviewView({
                 {known ? onTimePct.toFixed(1) : "—"}
                 {known > 0 && <small>%</small>}
               </strong>
-              <span className="donut-check">
-                <Icon name="check" size={13} />
-                Trực tiếp từ DB
-              </span>
             </div>
           </div>
           <div className="donut-legend">
@@ -120,6 +117,7 @@ export function OverviewView({
               <strong>{number(delayed)}</strong>
             </div>
             <div>
+              <i className="donut-unknown-key" />
               <span>Chưa biết độ trễ</span>
               <strong>{number(unknown)}</strong>
             </div>

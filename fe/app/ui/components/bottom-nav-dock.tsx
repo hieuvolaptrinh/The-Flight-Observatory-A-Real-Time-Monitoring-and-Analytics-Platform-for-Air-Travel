@@ -22,11 +22,12 @@ export function BottomNavDock({ view }: { view: ViewMode }) {
 
       <Link
         href="/flights"
+        aria-label="Radar và Chuyến bay"
         aria-current={isFlights ? "page" : undefined}
         className={`dock-item ${isFlights ? "active" : ""}`}
       >
         <Icon name="plane" size={18} />
-        <span>Radar &amp; Chuyến bay</span>
+        <span>Radar<span className="dock-label-detail"> &amp; Chuyến bay</span></span>
         <small className="dock-badge live">LIVE</small>
       </Link>
 
@@ -41,11 +42,12 @@ export function BottomNavDock({ view }: { view: ViewMode }) {
 
       <Link
         href="/clustering"
+        aria-label="Phân cụm K-Means"
         aria-current={isClustering ? "page" : undefined}
         className={`dock-item ${isClustering ? "active" : ""}`}
       >
         <Icon name="cluster" size={18} />
-        <span>Phân cụm K-Means</span>
+        <span>Phân cụm<span className="dock-label-detail"> K-Means</span></span>
         <small className="dock-badge">PCA</small>
       </Link>
 

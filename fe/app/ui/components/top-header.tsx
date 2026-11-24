@@ -12,6 +12,7 @@ interface TopHeaderProps {
   onExportCsv: () => void;
   runLabel?: string;
   showRun?: boolean;
+  showUsFlag?: boolean;
 }
 
 export function TopHeader({
@@ -23,6 +24,7 @@ export function TopHeader({
   onExportCsv,
   runLabel = "Chạy K-Means",
   showRun = true,
+  showUsFlag = false,
 }: TopHeaderProps) {
   return (
     <header className="top-command-bar">
@@ -39,7 +41,10 @@ export function TopHeader({
         <span className="top-divider" />
 
         <div className="top-heading-info">
-          <h1>{pageTitle}</h1>
+          <h1 className={showUsFlag ? "top-heading-with-flag" : undefined}>
+            {pageTitle}
+            {showUsFlag && <Image className="top-heading-flag" src="/us-flag.png" alt="Cờ Hoa Kỳ" width={24} height={13} unoptimized />}
+          </h1>
           <p>{pageSubtitle}</p>
         </div>
       </div>

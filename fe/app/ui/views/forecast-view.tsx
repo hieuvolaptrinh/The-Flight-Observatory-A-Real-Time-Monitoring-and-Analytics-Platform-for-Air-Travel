@@ -3,7 +3,6 @@
 import { useState, useMemo } from "react";
 import {
   PredictionItem,
-  number,
   riskLabels,
   riskOf,
 } from "../flight-types";
@@ -114,14 +113,15 @@ export function ForecastView({
       <section className="metrics" aria-label="Chỉ số dự báo">
         <Metric
           title="Chuyến bay được đánh giá"
-          value={number(scoped.length)}
+          value={scoped.length}
           unit="chuyến"
           icon="plane"
           note="Dựa trên tập chuyến bay thực tế trong PostgreSQL"
         />
         <Metric
           title="Delay dự kiến trung bình"
-          value={forecastAvg.toFixed(1)}
+          value={forecastAvg}
+          decimals={1}
           unit="phút"
           icon="clock"
           note="Trung bình các chuyến theo bộ lọc"
@@ -129,7 +129,7 @@ export function ForecastView({
         />
         <Metric
           title="Chuyến bay nguy cơ cao"
-          value={number(highCount)}
+          value={highCount}
           unit="chuyến"
           icon="alert"
           note="Xác suất trễ từ 60% trở lên"
@@ -137,7 +137,8 @@ export function ForecastView({
         />
         <Metric
           title="Xác suất trễ trung bình"
-          value={meanProbability.toFixed(1)}
+          value={meanProbability}
+          decimals={1}
           unit="%"
           icon="chart"
           note="Trung bình xác suất phân loại"
