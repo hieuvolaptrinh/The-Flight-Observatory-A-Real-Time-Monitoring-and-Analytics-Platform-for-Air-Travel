@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { CustomSelect } from "../components/custom-select";
+import { ChartZoomControls, ChartZoomSelection, useChartViewport } from "../components/chart-viewport";
 import { flightDateRange, number } from "../flight-types";
 import { apiRequest } from "../api-client";
 
@@ -110,36 +111,87 @@ function Panel({ title, description, children }: { title: string; description: s
   );
 }
 
-function Plot({ points, mode = "line", label, xUnit, yUnit, maxGap = 1 }: {
+type PlotProps = {
   points: { x: number; y: number; label: string }[];
   mode?: "line" | "bar" | "scatter";
   label: string;
   xUnit: string;
   yUnit: string;
+  filterUnits?: { x: string; y?: string };
   maxGap?: number;
-}) {
+};
+
+const plotArea = { left: 70, top: 33, width: 332, height: 112 };
+
+function Plot(props: PlotProps) {
+  const [range, setRange] = useState({ minX: "", maxX: "", minY: "", maxY: "" });
+  const ranges = [
+    { label: props.filterUnits?.x ?? props.xUnit, min: "minX", max: "maxX" },
+    ...(props.mode === "scatter" ? [
+      { label: props.filterUnits?.y ?? props.yUnit, min: "minY", max: "maxY" },
+    ] as const : []),
+  ] as const;
+  if (!props.points.length) return <p className="analytics-empty">Chưa đủ dữ liệu cho biểu đồ này.</p>;
+  if (!props.mode || props.mode === "line") return <PlotCanvas {...props} />;
+
+  const filtered = props.points.filter(({ x, y }) =>
+    (!range.minX || x >= Number(range.minX)) && (!range.maxX || x <= Number(range.maxX)) &&
+    (!range.minY || y >= Number(range.minY)) && (!range.maxY || y <= Number(range.maxY)));
+
+  return (
+    <div className="chart-layout">
+      <div className="analytics-controls chart-filters chart-range-filters" role="group" aria-label={`Lọc · ${props.label}`}>
+        {ranges.map(({ label, min, max }) => (
+          <div className="analytics-field chart-range-pair" role="group" aria-label={label} key={min}>
+            <span>{label}</span>
+            <div>
+              <input type="number" step="any" placeholder="Từ" aria-label={`${label} từ`} value={range[min]}
+                onChange={event => setRange({ ...range, [min]: event.target.value })} />
+              <input type="number" step="any" placeholder="Đến" aria-label={`${label} đến`} value={range[max]}
+                onChange={event => setRange({ ...range, [max]: event.target.value })} />
+            </div>
+          </div>
+        ))}
+        {Object.values(range).some(Boolean) &&
+          <button type="button" onClick={() => setRange({ minX: "", maxX: "", minY: "", maxY: "" })}>Xóa lọc</button>}
+      </div>
+      {filtered.length ? <PlotCanvas key={Object.values(range).join("/")} {...props} points={filtered} />
+        : <p className="analytics-empty" role="status">Không có dữ liệu khớp bộ lọc.</p>}
+    </div>
+  );
+}
+
+function PlotCanvas({ points, mode = "line", label, xUnit, yUnit, maxGap = 1 }: PlotProps) {
   const clipId = useId();
   const svgRef = useRef<SVGSVGElement>(null);
-  const [active, setActive] = useState<{ index: number; left: number; top: number } | null>(null);
-
-  if (!points.length) return <p className="analytics-empty">Chưa đủ dữ liệu cho biểu đồ này.</p>;
+  const viewport = useChartViewport(svgRef, plotArea, mode === "scatter", points.length > 1);
+  const { view } = viewport;
+  const [active, setActive] = useState<{ index: number; left: number; top: number; view: typeof view } | null>(null);
 
   const xMin = Math.min(...points.map(point => point.x));
   const xRange = Math.max(1, Math.max(...points.map(point => point.x)) - xMin);
   const yMin = Math.min(0, ...points.map(point => point.y));
   const yMax = Math.max(1, ...points.map(point => point.y));
-  const barWidth = Math.min(24, 250 / points.length);
-  const x = (value: number) => 70 + (value - xMin) * 332 / xRange;
-  const y = (value: number) => 145 - (value - yMin) * 112 / (yMax - yMin);
+  const barWidth = Math.min(24, 250 / (points.length * view.width));
+  const left = xMin + view.left * xRange;
+  const right = left + view.width * xRange;
+  const top = yMax - view.top * (yMax - yMin);
+  const bottom = top - view.height * (yMax - yMin);
+  const x = (value: number) => plotArea.left + (value - left) * plotArea.width / (right - left);
+  const y = (value: number) => plotArea.top + (top - value) * plotArea.height / (top - bottom);
+  const visible = points.flatMap((point, index) => point.x >= left - 1e-8 && point.x <= right + 1e-8 &&
+    point.y >= bottom - 1e-8 && point.y <= top + 1e-8 ? [index] : []);
   const crossesYears = points[0].label.slice(0, 4) !== points.at(-1)?.label.slice(0, 4);
   const axisLabel = (point: (typeof points)[number]) => mode === "line"
     ? flightDateRange(point.label, point.label).slice(0, crossesYears ? 10 : 5) : number(point.x);
-  const yTicks = yMin < 0 ? [yMin, 0, yMax] : [0, yMax / 2, yMax];
-  const middle = points[Math.floor(points.length / 2)];
-  const ticks = mode === "scatter"
-    ? [xMin, xMin + xRange / 2, xMin + xRange].map(value => ({ x: value, y: 0, label: "" }))
-    : [points[0], middle, points[points.length - 1]].filter((point, index, all) => all.indexOf(point) === index);
-  const selected = active && points[active.index];
+  const yTicks = [bottom, bottom < 0 && top > 0 ? 0 : (bottom + top) / 2, top];
+  const ticks = mode === "scatter" || !visible.length
+    ? [left, (left + right) / 2, right].map(value => ({
+      x: value, y: 0, label: mode === "line" ? new Date(value * dayMs).toISOString().slice(0, 10) : "",
+    }))
+    : [...new Set([visible[0], visible[Math.floor(visible.length / 2)], visible[visible.length - 1]])]
+      .map(index => points[index]);
+  const selected = !viewport.selection && active?.view === view && visible.includes(active.index) ? points[active.index] : null;
 
   function showPoint(index: number, svg: SVGSVGElement, matrix: DOMMatrix) {
     const point = points[index];
@@ -147,8 +199,8 @@ function Plot({ points, mode = "line", label, xUnit, yUnit, maxGap = 1 }: {
     const anchor = new DOMPoint(x(point.x), y(point.y)).matrixTransform(matrix);
     const left = (anchor.x - bounds.left) / bounds.width * 100;
     const top = (anchor.y - bounds.top) / bounds.height * 100;
-    setActive(previous => previous?.index === index && previous.left === left && previous.top === top
-      ? previous : { index, left, top });
+    setActive(previous => previous?.view === view && previous.index === index && previous.left === left && previous.top === top
+      ? previous : { index, left, top, view });
   }
 
   function selectFromPointer(event: PointerEvent<SVGRectElement>) {
@@ -158,7 +210,8 @@ function Plot({ points, mode = "line", label, xUnit, yUnit, maxGap = 1 }: {
     const location = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
     let nearest = -1;
     let distance = mode === "scatter" ? 22 : mode === "bar" ? barWidth / 2 + 6 : Infinity;
-    points.forEach((point, index) => {
+    visible.forEach(index => {
+      const point = points[index];
       const dx = x(point.x) - location.x;
       const candidate = mode === "scatter" ? Math.hypot(dx, y(point.y) - location.y) : Math.abs(dx);
       if (candidate < distance) {
@@ -178,17 +231,21 @@ function Plot({ points, mode = "line", label, xUnit, yUnit, maxGap = 1 }: {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     const svg = svgRef.current;
     const matrix = svg?.getScreenCTM();
-    if (!svg || !matrix) return;
+    if (!svg || !matrix || !visible.length) return;
     event.preventDefault();
     const offset = event.key === "ArrowRight" ? 1 : -1;
-    const index = active ? Math.max(0, Math.min(points.length - 1, active.index + offset)) : 0;
-    showPoint(index, svg, matrix);
+    const previous = active ? visible.indexOf(active.index) : -1;
+    const index = previous >= 0 ? Math.max(0, Math.min(visible.length - 1, previous + offset)) : 0;
+    showPoint(visible[index], svg, matrix);
   }
 
   return (
+    <>
+    {points.length > 1 && <ChartZoomControls viewport={viewport} label={label} />}
     <div className="analytics-plot-frame" role="group" aria-label={`${label}. Dùng mũi tên trái và phải để xem điểm.`}
       tabIndex={0} onKeyDown={selectWithKeyboard} onBlur={() => setActive(null)}>
-      <svg ref={svgRef} className="analytics-plot" viewBox="0 0 450 190" role="img" aria-label={label}>
+      <svg ref={svgRef} className="analytics-plot" viewBox="0 0 450 190" role="img" aria-label={label}
+        {...viewport.events}>
         <defs>
           <clipPath id={clipId}><rect className="analytics-line-reveal" x="57" y="26" width="363" height="125" /></clipPath>
         </defs>
@@ -199,7 +256,7 @@ function Plot({ points, mode = "line", label, xUnit, yUnit, maxGap = 1 }: {
             <text x="52" y={y(value) + 4} textAnchor="end">{number(Math.round(value * 10) / 10)}</text>
           </g>
         ))}
-        <g clipPath={mode === "line" ? `url(#${clipId})` : undefined} data-mode={mode} className="analytics-marks">
+        <g clipPath={`url(#${clipId})`} data-mode={mode} className="analytics-marks">
           {mode === "line" && points.slice(1).map((point, index) => {
             const previous = points[index];
             return point.x - previous.x <= maxGap && (
@@ -207,12 +264,15 @@ function Plot({ points, mode = "line", label, xUnit, yUnit, maxGap = 1 }: {
                 x2={x(point.x)} y2={y(point.y)} />
             );
           })}
-          {points.map((point, index) => mode === "bar" ? (
+          {visible.map(index => {
+            const point = points[index];
+            return mode === "bar" ? (
             <rect key={index} className="analytics-series-mark" x={x(point.x) - barWidth / 2}
               y={y(point.y)} width={barWidth} height={y(0) - y(point.y)} rx="2" data-active={active?.index === index} />
           ) : (
             <circle key={index} className="analytics-series-mark" cx={x(point.x)} cy={y(point.y)} r={mode === "scatter" ? 3 : 2.4} />
-          ))}
+            );
+          })}
         </g>
         {ticks.map(point => <text key={point.x} x={x(point.x)} y="163" textAnchor="middle">{axisLabel(point)}</text>)}
         <text x="232" y="184" textAnchor="middle">{xUnit}</text>
@@ -224,6 +284,7 @@ function Plot({ points, mode = "line", label, xUnit, yUnit, maxGap = 1 }: {
         )}
         <rect className="analytics-plot-hit-area" x="57" y="25" width="363" height="128"
           onPointerMove={selectFromPointer} onPointerDown={selectFromPointer} onPointerLeave={() => setActive(null)} />
+        <ChartZoomSelection selection={viewport.selection} />
       </svg>
       {active && selected && (
         <div className="analytics-plot-tooltip" role="status" data-below={active.top < 33}
@@ -234,6 +295,7 @@ function Plot({ points, mode = "line", label, xUnit, yUnit, maxGap = 1 }: {
         </div>
       )}
     </div>
+    </>
   );
 }
 
@@ -241,6 +303,7 @@ export function AnalyticsView() {
   const [grain, setGrain] = useState<Grain>("day");
   const [selected, setSelected] = useState("");
   const [zoom, setZoom] = useState(0);
+  const [correlationVariable, setCorrelationVariable] = useState("");
   const [window, setWindow] = useState<DateWindow | null>(null);
   const [dates, setDates] = useState<DateWindow>({ from: "", to: "" });
   const [dateError, setDateError] = useState("");
@@ -417,11 +480,12 @@ export function AnalyticsView() {
               <> · Tổng hợp lúc {new Date(data.line.summary.updated_at).toLocaleString("vi-VN")}</>
             )}
           </p>
+          <p className="analytics-status">Kéo để chọn vùng phóng to, Shift + kéo để di chuyển, Ctrl/⌘ + cuộn để zoom, nhấp đúp để đặt lại.</p>
           <section className="analytics-group" aria-labelledby="analytics-time-heading">
             <h2 id="analytics-time-heading">Lưu lượng thay đổi theo thời gian</h2>
             <div className="analytics-charts">
               <Panel title="Số chuyến đã lưu" description={`Mỗi điểm là số chuyến trong một ${grains[grain].toLowerCase()}. Đoạn ngắt là kỳ chưa có bản ghi.`}>
-                <Plot label="Đường thời gian số chuyến bay" xUnit="Ngày bắt đầu kỳ" yUnit="Chuyến" maxGap={maxPeriodGap[grain]}
+                <Plot key={zoom} label="Đường thời gian số chuyến bay" xUnit="Ngày bắt đầu kỳ" yUnit="Chuyến" maxGap={maxPeriodGap[grain]}
                   points={line.map(row => timePoint(row.period_start, row.flight_count))} />
               </Panel>
               <Panel title="Xu hướng lưu lượng" description={`Đường ước tính cho biết số chuyến đã lưu có xu hướng tăng hay giảm theo ${grains[data.trend.grain].toLowerCase()}.`}>
@@ -454,12 +518,14 @@ export function AnalyticsView() {
             <div className="analytics-charts">
               <Panel title="Chuyến bay thường kéo dài bao lâu?" description="Mỗi cột gom các chuyến vào một khoảng 30 phút. Cột cao nhất là khoảng thời lượng phổ biến nhất trong kỳ.">
                 <Plot mode="bar" label="Phân bố thời lượng bay" xUnit="Mốc bắt đầu khoảng (phút)" yUnit="Chuyến"
+                  filterUnits={{ x: "Thời lượng (phút)" }}
                   points={data.histogram.map(row => ({ x: row.bin_start_min, y: row.flight_count,
                     label: row.bin_start_min + "–" + row.bin_end_min + " phút · " + number(row.flight_count) + " chuyến" }))} />
               </Panel>
               <Panel title="Bay xa hơn thì mất bao lâu?" description={"Mỗi chấm là một chuyến. Sang phải là bay xa hơn, lên cao là bay lâu hơn."
                 + (data.moreScatter ? " Hiển thị 500 chuyến đầu kỳ." : "")}>
                 <Plot mode="scatter" label="Khoảng cách và thời lượng của từng chuyến" xUnit="Khoảng cách (dặm)" yUnit="Phút"
+                  filterUnits={{ x: "Cự ly (dặm)", y: "Thời lượng (phút)" }}
                   points={data.scatter.flatMap(row => row.distance_miles == null ? [] :
                     [{ x: row.distance_miles, y: row.scheduled_elapsed_min,
                       label: number(row.distance_miles) + " dặm · " + number(row.scheduled_elapsed_min) + " phút" }])} />
@@ -467,10 +533,22 @@ export function AnalyticsView() {
               <Panel title="Các chỉ số liên hệ thế nào?" description="Ma trận Pearson dùng toàn bộ khoảng ngày đang lọc. Đọc ở ô giao nhau giữa hai chỉ số.">
                 {data.correlation.variables.length > 0 ? (
                   <>
+                    <div className="analytics-controls chart-filters">
+                      <div className="analytics-field">
+                        <span>Chỉ số đối chiếu</span>
+                        <CustomSelect size="compact" ariaLabel="Lọc chỉ số tương quan"
+                          value={data.correlation.variables.includes(correlationVariable) ? correlationVariable : ""}
+                          onChange={setCorrelationVariable}
+                          options={[{ value: "", label: "Tất cả chỉ số" }, ...data.correlation.variables.map(value => ({
+                            value, label: variableLabels[value] ?? value,
+                          }))]} />
+                      </div>
+                    </div>
                     <div className="table-scroll"><table className="analytics-matrix">
                       <thead><tr><th scope="col">Chỉ số</th>{data.correlation.variables.map(variable =>
                         <th scope="col" key={variable}>{variableLabels[variable] ?? variable}</th>)}</tr></thead>
                       <tbody>{data.correlation.variables.map((variable, row) => (
+                        (!data.correlation.variables.includes(correlationVariable) || correlationVariable === variable) &&
                         <tr key={variable}>
                           <th scope="row">{variableLabels[variable] ?? variable}</th>
                           {data.correlation.matrix[row].map((value, col) => (

@@ -10,6 +10,7 @@ import {
 } from "../flight-types";
 import { Metric } from "../components/metric-card";
 import { PcaScatterChart } from "../components/pca-scatter-chart";
+import { ClusterChartFilters, filterClusterAssignments } from "../components/cluster-chart-filters";
 
 interface ClusteringViewProps {
   clusteringMeta: ClusteringMeta | null;
@@ -31,7 +32,10 @@ export function ClusteringView({
   centroids,
 }: ClusteringViewProps) {
   const [pageState, setPageState] = useState({ key: "", page: 1 });
-  const pageKey = `${clusterEntityType}/${selectedClusterId}/${clusterAssignments.length}`;
+  const [search, setSearch] = useState("");
+  const query = search.trim().toLocaleLowerCase("vi-VN");
+  const filterKey = `${clusterEntityType}/${selectedClusterId}/${query}`;
+  const pageKey = `${filterKey}/${clusterAssignments.length}`;
   const currentPage = pageState.key === pageKey ? pageState.page : 1;
   function setCurrentPage(value: number | ((page: number) => number)) {
     setPageState(previous => ({ key: pageKey,
@@ -40,20 +44,14 @@ export function ClusteringView({
   const pageSize = 12;
 
   const entities = clusterAssignments.filter(item => item.entity_type === clusterEntityType);
-  const filteredAssignments = useMemo(() => {
-    return clusterAssignments.filter(
-      a => a.entity_type === clusterEntityType && (selectedClusterId === null || a.cluster_id === selectedClusterId)
-    );
-  }, [clusterAssignments, clusterEntityType, selectedClusterId]);
+  const filteredAssignments = filterClusterAssignments(entities, selectedClusterId, query);
 
   const totalFilteredCount = filteredAssignments.length;
   const totalPages = Math.max(1, Math.ceil(totalFilteredCount / pageSize));
   const safePage = Math.min(currentPage, totalPages);
   const startIndex = (safePage - 1) * pageSize;
 
-  const paginatedAssignments = useMemo(() => {
-    return filteredAssignments.slice(startIndex, startIndex + pageSize);
-  }, [filteredAssignments, startIndex, pageSize]);
+  const paginatedAssignments = filteredAssignments.slice(startIndex, startIndex + pageSize);
 
   const pageNumbers = useMemo(() => {
     const pages: (number | "...")[] = [];
@@ -130,6 +128,7 @@ export function ClusteringView({
                 onClick={() => {
                   setClusterEntityType("airport");
                   setSelectedClusterId(null);
+                  setSearch("");
                 }}
               >
                 Sân bay ({clusteringMeta?.total_airports ?? 0})
@@ -141,18 +140,25 @@ export function ClusteringView({
                 onClick={() => {
                   setClusterEntityType("route");
                   setSelectedClusterId(null);
+                  setSearch("");
                 }}
               >
                 Tuyến bay ({clusteringMeta?.total_routes ?? 0})
               </button>
             </div>
           </div>
-            <PcaScatterChart
-              items={entities}
-              selectedClusterId={selectedClusterId}
-              selectedEntityCode={null}
-              height={190}
-            />
+          <div className="chart-layout cluster-chart-layout">
+            <ClusterChartFilters items={entities} centroids={centroids} selectedClusterId={selectedClusterId}
+              setSelectedClusterId={setSelectedClusterId} search={search} setSearch={setSearch}
+              entityType={clusterEntityType} visibleCount={filteredAssignments.length} />
+            {entities.length > 0 && filteredAssignments.length === 0
+              ? <p className="analytics-empty" role="status">Không có kết quả khớp bộ lọc.</p>
+              : <PcaScatterChart key={filterKey} items={filteredAssignments} selectedClusterId={selectedClusterId}
+                selectedEntityCode={null} height={190} interactive />}
+          </div>
+          {filteredAssignments.length > 1 && <p className="analytics-status">
+            Kéo để chọn vùng phóng to, Shift + kéo để di chuyển, Ctrl/⌘ + cuộn để zoom, nhấp đúp để đặt lại.
+          </p>}
         </section>
 
         <section className="panel">
@@ -233,7 +239,7 @@ export function ClusteringView({
             </thead>
             <tbody>
               {paginatedAssignments.length === 0 && (
-                <tr><td colSpan={9}>Chưa có kết quả gán cụm.</td></tr>
+                <tr><td colSpan={9}>{entities.length ? "Không có kết quả khớp bộ lọc." : "Chưa có kết quả gán cụm."}</td></tr>
               )}
               {paginatedAssignments.map(a => (
                 <tr key={`${a.entity_type}-${a.entity_code}`}>

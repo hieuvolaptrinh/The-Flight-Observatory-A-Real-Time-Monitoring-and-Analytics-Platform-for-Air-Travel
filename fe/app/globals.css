@@ -2108,6 +2108,14 @@ td strong {
   display: grid;
   grid-template-columns: repeat(24, minmax(0, 1fr));
   height: var(--hourly-plot-height);
+  user-select: none;
+}
+.hourly-zoom-selection {
+  position: absolute;
+  inset-block: 0;
+  border: 1px dashed #2563eb;
+  background: #2563eb22;
+  pointer-events: none;
 }
 .hourly-profile-grid,
 .hourly-profile-rate {
@@ -2213,6 +2221,7 @@ td strong {
   height: 160px;
   margin: 8px auto 16px;
   padding: 15px;
+  overflow: hidden;
 }
 
 .donut-ring {
@@ -2220,13 +2229,13 @@ td strong {
   inset: 0;
   width: 100%;
   height: 100%;
-  transform: rotate(-90deg);
   fill: none;
   stroke-width: 15px;
 }
 .donut-track { stroke: #d85b55; }
 .donut-track.is-empty { stroke: #e4e9e6; }
 .donut-on-time { stroke: var(--emerald); }
+.donut-unknown { stroke: #94a3b8; }
 .donut-legend .donut-delay-key { background: #d85b55; }
 
 .donut > div {
@@ -2236,6 +2245,7 @@ td strong {
   align-items: center;
   justify-content: center;
   flex-direction: column;
+  pointer-events: none;
 }
 
 .donut > div > span:first-child {
@@ -3021,6 +3031,155 @@ td strong {
   opacity: 0.55;
 }
 
+.chart-zoom-controls,
+.chart-filters {
+  margin-block: 8px 12px;
+}
+
+.chart-layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+  margin-block: 8px 12px;
+  container-type: inline-size;
+}
+
+.chart-layout > :is(.chart-filters, .chart-zoom-controls) {
+  margin: 0;
+  max-width: 100%;
+}
+
+.chart-layout > :not(.chart-filters, .chart-zoom-controls) {
+  flex: 0 0 100%;
+  min-width: 0;
+}
+
+.chart-zoom-controls {
+  align-items: center;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.chart-layout .chart-zoom-controls > button,
+.chart-layout .custom-select.compact .custom-select-trigger {
+  min-height: 34px;
+}
+
+.chart-zoom-icon {
+  display: none;
+}
+
+@container (max-width: 660px) {
+  .chart-layout .chart-zoom-label {
+    display: none;
+  }
+
+  .chart-layout .chart-zoom-icon {
+    display: block;
+    font-size: 15px;
+    line-height: 1;
+  }
+
+  .chart-layout .chart-zoom-controls {
+    gap: 4px;
+  }
+
+  .chart-layout .chart-zoom-controls > button {
+    min-width: 30px;
+    padding-inline: 4px;
+  }
+}
+
+.chart-zoom-controls > span,
+.chart-filter-count {
+  color: var(--ink);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-filters :is(input, select) {
+  width: 100%;
+  max-width: 150px;
+  min-height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 8px;
+  color: var(--ink);
+  background: #fff;
+  font: inherit;
+}
+
+.chart-filters select {
+  max-width: 100%;
+}
+
+.chart-range-pair {
+  width: clamp(104px, 27cqw, 144px);
+}
+
+.chart-range-pair > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.chart-range-pair input {
+  appearance: textfield;
+  min-width: 0;
+  padding-inline: 6px;
+}
+
+.chart-range-pair input::-webkit-inner-spin-button,
+.chart-range-pair input::-webkit-outer-spin-button {
+  appearance: none;
+}
+
+.cluster-chart-layout {
+  --cluster-control-height: 34px;
+}
+
+.cluster-chart-layout :is(.cluster-chart-filters input, .custom-select.compact .custom-select-trigger,
+  .cluster-chart-filters > button, .chart-zoom-controls > button) {
+  height: var(--cluster-control-height);
+  border-radius: 8px;
+}
+
+.cluster-chart-layout :is(.chart-filter-count, .chart-zoom-controls > span) {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--cluster-control-height);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.cluster-chart-filters .custom-select.compact .custom-select-menu {
+  inset-inline: 0 auto;
+  width: min(280px, calc(100vw - 48px));
+  max-width: min(280px, calc(100vw - 48px));
+}
+
+.cluster-chart-filters .custom-select-option-text {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.cluster-chart-filters .custom-select-label {
+  max-width: min(190px, calc(100vw - 92px));
+}
+
+.chart-zoom-selection {
+  fill: #2563eb22;
+  stroke: #2563eb;
+  stroke-dasharray: 4 3;
+  pointer-events: none;
+}
+
+.analytics-plot,
+.pca-scatter-wrap svg {
+  user-select: none;
+}
+
 .analytics-charts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 305px), 1fr));
@@ -3529,7 +3688,7 @@ td strong {
     column-gap: 14px;
   }
 
-  .donut-panel .panel-heading {
+  .donut-panel :is(.panel-heading, .chart-layout) {
     grid-column: 1 / -1;
   }
 

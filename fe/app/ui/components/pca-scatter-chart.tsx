@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ClusterAssignment, CLUSTER_COLORS } from "../flight-types";
+import { ChartZoomControls, ChartZoomSelection, useChartViewport } from "./chart-viewport";
 
 export function PcaScatterChart({
   items,
@@ -9,15 +10,24 @@ export function PcaScatterChart({
   selectedEntityCode,
   onSelectEntity,
   height = 175,
+  interactive = false,
 }: {
   items: ClusterAssignment[];
   selectedClusterId: number | null;
   selectedEntityCode: string | null;
   onSelectEntity?: (code: string) => void;
   height?: number;
+  interactive?: boolean;
 }) {
+  const padX = 28;
+  const padY = 20;
+  const W = 420;
+  const H = height;
+  const area = { left: padX, top: padY, width: W - padX * 2, height: H - padY * 2 };
+  const svgRef = useRef<SVGSVGElement>(null);
+  const viewport = useChartViewport(svgRef, area, true, interactive && items.length > 1);
+  const { view } = viewport;
   const [hoveredCode, setHoveredCode] = useState<string | null>(null);
-  const hovered = items.find(item => item.entity_code === hoveredCode);
 
   if (!items.length) {
     return (
@@ -36,13 +46,14 @@ export function PcaScatterChart({
   const spanX = maxX - minX || 1;
   const spanY = maxY - minY || 1;
 
-  const padX = 28;
-  const padY = 20;
-  const W = 420;
-  const H = height;
-
-  const toSvgX = (x: number) => padX + ((x - minX) / spanX) * (W - padX * 2);
-  const toSvgY = (y: number) => H - padY - ((y - minY) / spanY) * (H - padY * 2);
+  const toSvgX = (x: number) => padX + ((x - minX) / spanX - view.left) * area.width / view.width;
+  const toSvgY = (y: number) => padY + ((maxY - y) / spanY - view.top) * area.height / view.height;
+  const visible = items.filter(item => {
+    const x = toSvgX(item.pca_x);
+    const y = toSvgY(item.pca_y);
+    return x >= padX - 0.001 && x <= W - padX + 0.001 && y >= padY - 0.001 && y <= H - padY + 0.001;
+  });
+  const hovered = viewport.selection ? undefined : visible.find(item => item.entity_code === hoveredCode);
 
   const zeroX = toSvgX(0);
   const zeroY = toSvgY(0);
@@ -50,16 +61,22 @@ export function PcaScatterChart({
   const tooltipY = hovered ? 100 * toSvgY(hovered.pca_y) / H : 0;
 
   return (
+    <>
+    {interactive && items.length > 1 && <ChartZoomControls viewport={viewport} label="Phân bố cụm theo PCA" />}
     <div className="pca-scatter-wrap">
       <svg
+        ref={svgRef}
         viewBox={`0 0 ${W} ${H}`}
         role="group"
         aria-label="Không gian phân cụm PCA 2 chiều"
+        {...viewport.events}
       >
         <rect x="0" y="0" width={W} height={H} rx="8" fill="#ffffff" />
-        <line x1={padX} x2={W - padX} y1={zeroY} y2={zeroY} stroke="#cbd5e1" strokeDasharray="3 3" />
-        <line x1={zeroX} x2={zeroX} y1={padY} y2={H - padY} stroke="#cbd5e1" strokeDasharray="3 3" />
-        {items.map(item => {
+        {zeroY >= padY && zeroY <= H - padY &&
+          <line x1={padX} x2={W - padX} y1={zeroY} y2={zeroY} stroke="#cbd5e1" strokeDasharray="3 3" />}
+        {zeroX >= padX && zeroX <= W - padX &&
+          <line x1={zeroX} x2={zeroX} y1={padY} y2={H - padY} stroke="#cbd5e1" strokeDasharray="3 3" />}
+        {visible.map(item => {
           const isDimmed =
             selectedClusterId !== null && item.cluster_id !== selectedClusterId;
           const isSelected = selectedEntityCode === item.entity_code;
@@ -98,6 +115,7 @@ export function PcaScatterChart({
             </g>
           );
         })}
+        <ChartZoomSelection selection={viewport.selection} />
       </svg>
 
       {hovered && (
@@ -114,5 +132,6 @@ export function PcaScatterChart({
         </div>
       )}
     </div>
+    </>
   );
 }

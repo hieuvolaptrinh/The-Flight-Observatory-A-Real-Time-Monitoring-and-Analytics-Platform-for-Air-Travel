@@ -19,6 +19,7 @@ import { CustomSelect } from "../components/custom-select";
 import { Icon } from "../components/icons";
 import { Metric } from "../components/metric-card";
 import { PcaScatterChart } from "../components/pca-scatter-chart";
+import { ClusterChartFilters, filterClusterAssignments } from "../components/cluster-chart-filters";
 import { FlightDataComparison } from "../components/data-comparison";
 
 interface FlightsViewProps {
@@ -129,6 +130,9 @@ export function FlightsView({
   notify,
 }: FlightsViewProps) {
   const [comparisonId, setComparisonId] = useState<number | null>(null);
+  const [clusterSearch, setClusterSearch] = useState("");
+  const clusterQuery = clusterSearch.trim().toLocaleLowerCase("vi-VN");
+  const filteredRoutes = filterClusterAssignments(clusterAssignments, selectedClusterId, clusterQuery);
   const radarStage = useRef<HTMLDivElement>(null);
   return (
     <>
@@ -606,16 +610,22 @@ export function FlightsView({
 
             <details className="side-pca-box">
               <summary>Xem biểu đồ PCA</summary>
-              <PcaScatterChart
-                items={clusterAssignments}
-                selectedClusterId={selectedClusterId}
-                selectedEntityCode={null}
-                onSelectEntity={code => {
-                  const route = clusterAssignments.find(item => item.entity_code === code);
-                  if (route) setSelectedClusterId(route.cluster_id);
-                }}
-                height={162}
-              />
+              <div className="chart-layout cluster-chart-layout">
+                <ClusterChartFilters items={clusterAssignments} centroids={centroids} selectedClusterId={selectedClusterId}
+                  setSelectedClusterId={setSelectedClusterId} search={clusterSearch} setSearch={setClusterSearch}
+                  entityType="route" visibleCount={filteredRoutes.length} />
+                {clusterAssignments.length > 0 && filteredRoutes.length === 0
+                  ? <p className="analytics-empty" role="status">Không có tuyến bay khớp bộ lọc.</p>
+                  : <PcaScatterChart key={`${selectedClusterId}/${clusterQuery}`} items={filteredRoutes}
+                    selectedClusterId={selectedClusterId} selectedEntityCode={null} height={162} interactive
+                    onSelectEntity={code => {
+                      const route = filteredRoutes.find(item => item.entity_code === code);
+                      if (route) setSelectedClusterId(route.cluster_id);
+                    }} />}
+              </div>
+              {filteredRoutes.length > 1 && <p className="analytics-status">
+                Kéo để phóng to, Shift + kéo để di chuyển, nhấp đúp để đặt lại.
+              </p>}
             </details>
           </section>
 
