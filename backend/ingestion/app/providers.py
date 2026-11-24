@@ -8,6 +8,7 @@ import json
 import logging
 import math
 import re
+from urllib.parse import parse_qs, urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -183,6 +184,73 @@ def normalize_weather_forecast(raw, fetched_at):
     return {"fetched_at": fetched_at, "source": "openweather_forecast", "entries": entries}
 
 
+def normalize_oag_flight(raw, fetched_at):
+    """Map an OAG Flight Info v2 flight-instance row into the standard ingestion record."""
+    if not isinstance(raw, dict):
+        return None
+    carrier_obj = raw.get("carrier") if isinstance(raw.get("carrier"), dict) else {}
+    dep_obj = raw.get("departure") if isinstance(raw.get("departure"), dict) else {}
+    arr_obj = raw.get("arrival") if isinstance(raw.get("arrival"), dict) else {}
+    carrier = carrier_obj.get("iata")
+    flight = str(raw.get("flightNumber") or "").strip()
+    dep = (dep_obj.get("airport") or {}).get("iata") if isinstance(dep_obj.get("airport"), dict) else None
+    arr = (arr_obj.get("airport") or {}).get("iata") if isinstance(arr_obj.get("airport"), dict) else None
+    dep_date_local = (dep_obj.get("date") or {}).get("local") if isinstance(dep_obj.get("date"), dict) else None
+    dep_time_local = (dep_obj.get("time") or {}).get("local") if isinstance(dep_obj.get("time"), dict) else None
+    if not all((dep, arr, carrier, flight, dep_date_local, dep_time_local)) or not flight.isdigit():
+        return None
+
+    local_dep = datetime.fromisoformat(f"{dep_date_local}T{dep_time_local}")
+    arr_date_local = (arr_obj.get("date") or {}).get("local") if isinstance(arr_obj.get("date"), dict) else None
+    arr_time_local = (arr_obj.get("time") or {}).get("local") if isinstance(arr_obj.get("time"), dict) else None
+    local_arr = datetime.fromisoformat(f"{arr_date_local}T{arr_time_local}") if (arr_date_local and arr_time_local) else None
+
+    dep_date_utc = (dep_obj.get("date") or {}).get("utc") if isinstance(dep_obj.get("date"), dict) else None
+    dep_time_utc = (dep_obj.get("time") or {}).get("utc") if isinstance(dep_obj.get("time"), dict) else None
+    dep_utc = datetime.fromisoformat(f"{dep_date_utc}T{dep_time_utc}").replace(tzinfo=timezone.utc) if (dep_date_utc and dep_time_utc) else None
+
+    arr_date_utc = (arr_obj.get("date") or {}).get("utc") if isinstance(arr_obj.get("date"), dict) else None
+    arr_time_utc = (arr_obj.get("time") or {}).get("utc") if isinstance(arr_obj.get("time"), dict) else None
+    arr_utc = datetime.fromisoformat(f"{arr_date_utc}T{arr_time_utc}").replace(tzinfo=timezone.utc) if (arr_date_utc and arr_time_utc) else None
+
+    elapsed = number(raw.get("elapsedTime"))
+    if elapsed is None and dep_utc and arr_utc:
+        diff = (arr_utc - dep_utc).total_seconds() / 60
+        elapsed = round(diff, 1) if diff >= 0 else None
+    dist_obj = raw.get("distance") if isinstance(raw.get("distance"), dict) else {}
+    dist = number(dist_obj.get("greatCircleMiles"))
+    status = str(raw.get("flightType") or "scheduled").lower()
+    key = f"oag:{local_dep.date()}:{carrier}:{flight}:{dep}:{arr}:{local_dep:%H%M}"
+    return {
+        "FLIGHT_KEY": key,
+        "FL_DATE": local_dep.date().isoformat(),
+        "DAY_OF_WEEK": local_dep.isoweekday(),
+        "OP_UNIQUE_CARRIER": carrier,
+        "OP_CARRIER_FL_NUM": flight,
+        "ORIGIN": dep,
+        "DEST": arr,
+        "CRS_DEP_TIME": local_dep.strftime("%H:%M"),
+        "CRS_ARR_TIME": local_arr.strftime("%H:%M") if local_arr else None,
+        "DISTANCE": round(dist, 1) if dist is not None else None,
+        "CRS_ELAPSED_TIME": elapsed,
+        "TAIL_NUM": None,
+        "DELAY_MINUTES": None,
+        "_live": True,
+        "_details": {
+            "source": "oag",
+            "flight_status": status,
+            "delay_kind": "unknown",
+            "dep_delay_min": None,
+            "arr_delay_min": None,
+            "scheduled_dep_utc": dep_utc.isoformat() if dep_utc else None,
+            "scheduled_arr_utc": arr_utc.isoformat() if arr_utc else None,
+            "distance_source": "oag_great_circle",
+            "fetched_at": fetched_at,
+            "raw": raw,
+        },
+    }
+
+
 class LiveProviders:
     def __init__(self, settings, repository, transport=None, raw_store=None):
         self.settings, self.store = settings, LiveStore(repository)
@@ -193,7 +261,7 @@ class LiveProviders:
         self.last_status = {"state": "waiting", "warnings": []}
 
     async def request(self, client, provider, endpoint, params, group, budget, reset_day, credential, *,
-                      airport_code=None, allow_list=False):
+                      airport_code=None, allow_list=False, headers=None):
         now = datetime.now(timezone.utc)
         credential_id = hashlib.sha256(credential.encode()).hexdigest()[:16]
         block_key = f"block:{provider}:{group}"
@@ -205,7 +273,7 @@ class LiveProviders:
             raise ProviderError(f"{provider}: configured request budget exhausted")
         code, payload, response_id = None, None, None
         try:
-            response = await client.get(endpoint, params=params)
+            response = await client.get(endpoint, params=params, headers=headers)
         except httpx.HTTPError:
             code = "network_or_response_error"
         else:
@@ -295,6 +363,75 @@ class LiveProviders:
         normalized = normalize_weather_forecast(raw, datetime.now(timezone.utc).isoformat())
         await asyncio.to_thread(self.store.cache, key, normalized)
 
+    async def oag_tomorrow(self, client, code, airport_info, fetched, seen):
+        """Fetch tomorrow's scheduled operating flights from OAG Flight Info API v2 (cached to preserve quota)."""
+        oag_key = self.settings.oag_api_key.get_secret_value().strip()
+        if not oag_key:
+            return [], 0
+        tz_name = (airport_info or {}).get("timezone") or "UTC"
+        try:
+            tz = ZoneInfo(tz_name)
+        except Exception:
+            tz = timezone.utc
+        tomorrow_date = (datetime.now(tz).date() + timedelta(days=1)).isoformat()
+        cache_key = f"oag_tomorrow:{code}:{tomorrow_date}"
+        cached, epoch = await asyncio.to_thread(self.store.cached, cache_key)
+        if cached is not None and datetime.now(timezone.utc).timestamp() - epoch < self.settings.oag_cache_seconds:
+            return [], 0
+
+        params = {
+            "DepartureAirport": code,
+            "DepartureDateTime": tomorrow_date,
+            "Codeshare": "Operating",
+            "ServiceType": "J",
+            "CodeType": "IATA",
+            "version": "v2",
+        }
+        if self.settings.oag_us_domestic_only:
+            params["ArrivalCountryCode"] = "US"
+        headers = {"Subscription-Key": oag_key, "Accept": "application/json"}
+        rows, pages = [], 0
+        for _ in range(self.settings.oag_tomorrow_max_pages):
+            payload, response_id = await self.request(
+                client, "oag", "https://api.oag.com/flight-instances/", params,
+                "default", self.settings.oag_monthly_budget, self.settings.oag_reset_day,
+                oag_key, airport_code=code, headers=headers,
+            )
+            pages += 1
+            items = payload.get("data")
+            if not isinstance(items, list):
+                raise ProviderError("oag: data is not a list")
+            for row_index, raw in enumerate(items):
+                try:
+                    record = normalize_oag_flight(raw, fetched)
+                except (ValueError, TypeError, KeyError, OverflowError):
+                    await asyncio.to_thread(self.raw_store.mark, response_id, row_index, "rejected", reason="Invalid OAG flight record")
+                    continue
+                if record and record["ORIGIN"] == code and record["FLIGHT_KEY"] not in seen:
+                    record["_details"].update(raw_response_id=response_id, raw_row_index=row_index)
+                    seen.add(record["FLIGHT_KEY"])
+                    rows.append(record)
+                else:
+                    await asyncio.to_thread(
+                        self.raw_store.mark, response_id, row_index,
+                        "duplicate" if record else "rejected",
+                        reason=None if record else "Missing or invalid required OAG flight fields",
+                        flight_key=record["FLIGHT_KEY"] if record else None,
+                    )
+            next_url = (payload.get("paging") or {}).get("next") if isinstance(payload.get("paging"), dict) else None
+            if not next_url:
+                break
+            next_qs = parse_qs(urlparse(next_url).query)
+            after_cursor = (next_qs.get("After") or [None])[0]
+            if not after_cursor:
+                break
+            params = {**params, "After": after_cursor}
+
+        await asyncio.to_thread(self.store.cache, cache_key, {
+            "airport": code, "target_date": tomorrow_date, "count": len(rows), "fetched_at": fetched,
+        })
+        return rows, pages
+
     async def fetch(self):
         fetched = datetime.now(timezone.utc).isoformat()
         rows, warnings, seen = [], [], set()
@@ -358,12 +495,19 @@ class LiveProviders:
                             previous_page = schedule_rows
                     except ProviderError as exc:
                         warnings.append(f"{account.name}/{code}: {exc}")
+                    airport = {}
                     try:
                         airport, _ = await asyncio.to_thread(self.store.cached, f"airport:{code}")
                         await self.weather(client, code, airport or {})
                         await self.weather_forecast(client, code, airport or {})
                     except ProviderError as exc:
                         warnings.append(str(exc))
+                    try:
+                        oag_rows, oag_pages = await self.oag_tomorrow(client, code, airport or {}, fetched, seen)
+                        rows.extend(oag_rows)
+                        pages += oag_pages
+                    except ProviderError as exc:
+                        warnings.append(f"oag/{code}: {exc}")
         if not self.settings.openweather_api_key.get_secret_value():
             warnings.append("OpenWeather key missing; real weather is unavailable")
         self.last_status = {"state": "fetched" if rows else "no_new_data", "checked_at": fetched,
