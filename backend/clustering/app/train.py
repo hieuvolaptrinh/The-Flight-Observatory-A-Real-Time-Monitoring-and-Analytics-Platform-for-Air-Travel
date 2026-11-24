@@ -147,13 +147,28 @@ def load_flight_rows(settings: Settings) -> list[dict[str, Any]]:
             from psycopg.rows import dict_row
             with psycopg.connect(src_url, row_factory=dict_row) as conn:
                 if settings.live_api_mode:
-                    return conn.execute("""
-                        SELECT origin, dest, dep_hour, crs_elapsed_time, distance, delay_minutes
-                        FROM flight_data.model_flights
-                        WHERE distance > 0 AND crs_elapsed_time > 0
-                        ORDER BY flight_date DESC, scheduled_dep_local DESC, source, source_id
-                        LIMIT %s
-                    """, (settings.max_sample_rows,)).fetchall()
+                    # Check if flight_data.model_flights view exists; fall back to ingested_flights
+                    check_row = conn.execute(
+                        "SELECT to_regclass('flight_data.model_flights') AS tbl"
+                    ).fetchone()
+                    has_model_flights = check_row["tbl"] if check_row else None
+                    if has_model_flights:
+                        return conn.execute("""
+                            SELECT origin, dest, dep_hour, crs_elapsed_time, distance, delay_minutes
+                            FROM flight_data.model_flights
+                            WHERE distance > 0 AND crs_elapsed_time > 0
+                            ORDER BY flight_date DESC, scheduled_dep_local DESC, source, source_id
+                            LIMIT %s
+                        """, (settings.max_sample_rows,)).fetchall()
+                    else:
+                        logger.info("flight_data.model_flights not found; using ingested_flights fallback")
+                        return conn.execute("""
+                            SELECT origin, dest, dep_hour, crs_elapsed_time, distance, delay_minutes
+                            FROM ingested_flights
+                            WHERE distance > 0 AND crs_elapsed_time > 0
+                            ORDER BY fetched_at DESC
+                            LIMIT %s
+                        """, (settings.max_sample_rows,)).fetchall()
                 with conn.cursor() as cur:
                     cur.execute(
                         "SELECT origin, dest, dep_hour, crs_elapsed_time, distance, delay_minutes "

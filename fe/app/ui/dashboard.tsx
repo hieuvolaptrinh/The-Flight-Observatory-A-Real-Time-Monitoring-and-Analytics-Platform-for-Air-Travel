@@ -206,7 +206,10 @@ export default function Dashboard({ view }: { view: ViewMode }) {
           <ForecastView
             scoped={obs.scoped}
             predictionStatus={predictionStatus}
-            scheduleOnly={obs.predictionMeta?.input_profile === "schedule_only"}
+            scheduleOnly={
+              obs.predictionMeta?.input_profile === "schedule_only" ||
+              (obs.mlPredictions ?? []).some(p => typeof p.is_tomorrow === "boolean")
+            }
             tomorrowOnly={obs.tomorrowOnly}
             setTomorrowOnly={obs.setTomorrowOnly}
             evaluatedAt={typeof obs.predictionMeta?.evaluated_at === "string" ? obs.predictionMeta.evaluated_at : undefined}
