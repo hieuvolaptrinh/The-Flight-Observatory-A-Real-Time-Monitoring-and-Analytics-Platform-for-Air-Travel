@@ -24,11 +24,45 @@ from app.schemas import PipelineOutput
 from app.train import (
     FEATURE_NAMES,
     SCHEDULE_FEATURE_NAMES,
+    _apply_cat_vocabs,
+    _extract_cat_row,
     _extract_features_row,
     train_and_save_model,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _pick_forecast_weather(scheduled_dep_utc: str | None, forecast_json: str | None) -> dict[str, Any] | None:
+    """Pick the OpenWeather 3-hour forecast entry closest to scheduled_dep_utc (within 6 hours)."""
+    if not scheduled_dep_utc or not forecast_json:
+        return None
+    try:
+        target_dt = datetime.fromisoformat(scheduled_dep_utc.replace("Z", "+00:00"))
+        payload = json.loads(forecast_json)
+    except (TypeError, ValueError):
+        return None
+    entries = payload.get("entries") if isinstance(payload, dict) else None
+    if not entries:
+        return None
+
+    best_entry: dict[str, Any] | None = None
+    best_diff = float("inf")
+    for entry in entries:
+        fc_at = entry.get("forecast_at")
+        if not fc_at:
+            continue
+        try:
+            fc_dt = datetime.fromisoformat(str(fc_at).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        diff = abs((fc_dt - target_dt).total_seconds())
+        if diff < best_diff:
+            best_diff = diff
+            best_entry = entry
+    if best_entry is not None and best_diff <= 6 * 3600:
+        return best_entry
+    return None
 
 
 def _enrich_flight_weather(flight: dict[str, Any]) -> dict[str, Any]:
@@ -120,20 +154,35 @@ class Pipeline:
                     with conn.cursor() as cur:
                         cur.execute(
                             """
+                            WITH clock AS (
+                                SELECT COALESCE(
+                                    CASE WHEN %s THEN (SELECT to_timestamp(last_started_epoch) FROM provider_poll_state WHERE id = 1) END,
+                                    CURRENT_TIMESTAMP
+                                ) AS reference_at
+                            )
                             SELECT f.flight_key, f.flight_code, f.op_unique_carrier, f.origin, f.dest,
                                    d.payload AS live_details_json,
                                    f.fl_date, f.crs_dep_time, f.dep_hour, f.day_of_week, f.distance,
                                    f.crs_elapsed_time, f.delay_minutes,
+                                   tz.name AS departure_timezone,
+                                   (f.fl_date::date = (clock.reference_at AT TIME ZONE COALESCE(tz.name, 'UTC'))::date + 1) AS is_tomorrow,
+                                   clock.reference_at,
                                    w.temperature_c, w.wind_speed_kmh, w.wind_gust_kmh,
                                    w.visibility_km, w.precipitation_mm, w.pressure_hpa,
-                                   w.observed_at AS weather_observed_at, w.source AS weather_source
+                                   w.observed_at AS weather_observed_at, w.source AS weather_source,
+                                   wf.payload AS weather_forecast_json
                             FROM ingested_flights f
                             JOIN live_flight_details d ON d.flight_key=f.flight_key
+                            CROSS JOIN clock
+                            LEFT JOIN provider_cache airport ON airport.cache_key = 'airport:' || f.origin
+                            LEFT JOIN pg_timezone_names tz ON tz.name = airport.payload::jsonb->>'timezone'
+                            LEFT JOIN provider_cache wf ON wf.cache_key = 'weather_forecast:' || f.origin
                             LEFT JOIN airport_weather w ON w.airport_code=f.origin
                               AND w.observed_at=(SELECT MAX(w2.observed_at) FROM airport_weather w2 WHERE w2.airport_code=f.origin)
-                            ORDER BY f.ingested_at DESC
+                            ORDER BY is_tomorrow DESC NULLS LAST, f.ingested_at DESC
                             LIMIT 150
-                            """
+                            """,
+                            (self.settings.saved_schedule_clock,),
                         )
                         rows = [dict(r) for r in cur.fetchall()]
             elif src_url.startswith("sqlite:///"):
@@ -164,17 +213,48 @@ class Pipeline:
             logger.debug("Could not read candidate flights from DB (%s): %s", src_url, exc)
 
         if self.settings.live_api_mode:
-            today = datetime.now(timezone.utc).date()
+            now_utc = datetime.now(timezone.utc)
+            today = now_utc.date()
             eligible = []
             for row in rows:
                 try:
                     detail = json.loads(row["live_details_json"])
                     if detail.get("flight_status") in ("cancelled", "diverted", "landed"):
                         continue
-                    observed = datetime.fromisoformat(row["weather_observed_at"])
-                    flight_day = datetime.fromisoformat(row["fl_date"]).date()
-                    age = (datetime.now(timezone.utc)-observed).total_seconds()
-                    if -60 <= age <= 7200 and abs((flight_day-today).days) <= 1:
+                    flight_day = datetime.fromisoformat(str(row["fl_date"])).date()
+                    if abs((flight_day - today).days) > 1 and not row.get("is_tomorrow"):
+                        continue
+
+                    scheduled_dep_utc = detail.get("scheduled_dep_utc")
+                    hours_ahead: float | None = None
+                    if scheduled_dep_utc:
+                        dep_dt = datetime.fromisoformat(scheduled_dep_utc.replace("Z", "+00:00"))
+                        hours_ahead = (dep_dt - now_utc).total_seconds() / 3600.0
+
+                    # Use OpenWeather 3-hour forecast for tomorrow / flights > 3h away when available
+                    use_forecast = bool(row.get("is_tomorrow")) or (hours_ahead is not None and hours_ahead > 3.0)
+                    fc_match = _pick_forecast_weather(scheduled_dep_utc, row.get("weather_forecast_json")) if use_forecast else None
+                    if fc_match is not None:
+                        row = {
+                            **row,
+                            "temperature_c": fc_match.get("temperature_c"),
+                            "wind_speed_kmh": fc_match.get("wind_speed_kmh"),
+                            "wind_gust_kmh": fc_match.get("wind_gust_kmh"),
+                            "visibility_km": fc_match.get("visibility_km"),
+                            "precipitation_mm": fc_match.get("precipitation_mm"),
+                            "pressure_hpa": fc_match.get("pressure_hpa"),
+                            "weather_observed_at": fc_match.get("forecast_at"),
+                            "weather_source": "openweather_forecast",
+                        }
+                        eligible.append(row)
+                        continue
+
+                    # Fallback to current airport_weather observation (fresh within 2 hours)
+                    if not row.get("weather_observed_at"):
+                        continue
+                    observed = datetime.fromisoformat(str(row["weather_observed_at"]).replace("Z", "+00:00"))
+                    age = (now_utc - observed).total_seconds()
+                    if -60 <= age <= 7200:
                         eligible.append(row)
                 except (TypeError, ValueError, KeyError):
                     continue
@@ -274,9 +354,17 @@ class Pipeline:
                 },
             )
 
-        # Build feature matrix for inference
-        X_infer = np.array([_extract_features_row(c)[:len(feature_names)] for c in candidates], dtype=np.float64)
+        # Build feature matrix for inference (supports both 6/12 numeric-only and 15-feature bundles with categoricals)
+        num_feature_count = len(SCHEDULE_FEATURE_NAMES) if schedule_only else len(FEATURE_NAMES)
+        feature_names = bundle.get("feature_names") or (SCHEDULE_FEATURE_NAMES if schedule_only else FEATURE_NAMES)
+        X_infer = np.array([_extract_features_row(c)[:num_feature_count] for c in candidates], dtype=np.float64)
         X_infer_scaled = scaler.transform(X_infer)
+        cat_encoder = bundle.get("cat_encoder")
+        cat_vocabs = bundle.get("cat_vocabs")
+        if cat_encoder is not None and cat_vocabs is not None:
+            cat_rows = [_extract_cat_row(c) for c in candidates]
+            X_cat_enc = cat_encoder.transform(_apply_cat_vocabs(cat_rows, cat_vocabs))
+            X_infer_scaled = np.hstack([X_infer_scaled, X_cat_enc])
 
         # Continuous delay predictions (minutes)
         raw_delays = regressor.predict(X_infer_scaled)

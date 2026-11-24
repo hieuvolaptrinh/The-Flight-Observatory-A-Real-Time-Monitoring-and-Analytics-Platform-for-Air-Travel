@@ -242,6 +242,16 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
         deleted = await asyncio.to_thread(runner.pipeline.repository.clear_all)
         return {"status": "cleared", "deleted_records": deleted}
 
+    @app.post("/run", response_model=Job, tags=["operations"])
+    async def run():
+        runner: JobRunner = app.state.runner
+        try:
+            return await runner.run_once()
+        except JobAlreadyRunning as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Pipeline failed: {exc}") from exc
+
     @app.get("/jobs/latest", response_model=Job | None, tags=["operations"])
     async def latest_job():
         return app.state.runner.latest

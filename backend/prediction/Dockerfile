@@ -12,6 +12,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
     && chown -R appuser:appuser /service
 
 COPY --chown=appuser:appuser app ./app
+COPY --chown=appuser:appuser models ./models
 USER appuser
 
 EXPOSE 8000

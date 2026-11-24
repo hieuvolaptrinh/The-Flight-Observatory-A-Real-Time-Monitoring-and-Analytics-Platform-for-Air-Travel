@@ -20,8 +20,6 @@ from typing import Any
 
 import joblib
 import numpy as np
-import psycopg
-from psycopg.rows import dict_row
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
 from sklearn.metrics import (
     accuracy_score,
@@ -32,7 +30,7 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import OrdinalEncoder, StandardScaler
 
 from app.config import Settings
 
@@ -55,7 +53,63 @@ FEATURE_NAMES = [
     "pressure_hpa",
 ]
 SCHEDULE_FEATURE_NAMES = FEATURE_NAMES[:6]
+CAT_FEATURE_NAMES = ["carrier", "origin", "dest", "route"]
+TOP_AIRPORTS_LIMIT = 100
+TOP_ROUTES_LIMIT = 150
 MIN_TRAINING_ROWS = 100
+
+
+def _extract_cat_row(r: dict[str, Any]) -> list[str]:
+    carrier = str(r.get("op_unique_carrier") or r.get("OP_UNIQUE_CARRIER") or r.get("Reporting_Airline") or "OTHER").strip().upper() or "OTHER"
+    origin = str(r.get("origin") or r.get("ORIGIN") or r.get("Origin") or "OTHER").strip().upper() or "OTHER"
+    dest = str(r.get("dest") or r.get("DEST") or r.get("Dest") or "OTHER").strip().upper() or "OTHER"
+    route = f"{origin}_{dest}" if origin != "OTHER" and dest != "OTHER" else "OTHER"
+    return [carrier, origin, dest, route]
+
+
+def _fit_cat_encoder(cat_train: list[list[str]]) -> tuple[OrdinalEncoder, dict[str, list[str]], np.ndarray]:
+    carrier_counts = Counter(row[0] for row in cat_train)
+    origin_counts = Counter(row[1] for row in cat_train)
+    dest_counts = Counter(row[2] for row in cat_train)
+    route_counts = Counter(row[3] for row in cat_train)
+
+    carrier_vocab = sorted(k for k, cnt in carrier_counts.items() if cnt >= 50 and k != "OTHER")
+    origin_vocab = sorted(k for k, _ in origin_counts.most_common(TOP_AIRPORTS_LIMIT) if k != "OTHER")
+    dest_vocab = sorted(k for k, _ in dest_counts.most_common(TOP_AIRPORTS_LIMIT) if k != "OTHER")
+    route_vocab = sorted(k for k, _ in route_counts.most_common(TOP_ROUTES_LIMIT) if k != "OTHER")
+
+    vocabs = {
+        "carrier": carrier_vocab,
+        "origin": origin_vocab,
+        "dest": dest_vocab,
+        "route": route_vocab,
+    }
+    categories = [
+        ["OTHER", *carrier_vocab],
+        ["OTHER", *origin_vocab],
+        ["OTHER", *dest_vocab],
+        ["OTHER", *route_vocab],
+    ]
+    encoder = OrdinalEncoder(categories=categories, handle_unknown="use_encoded_value", unknown_value=-1)
+    mapped_train = _apply_cat_vocabs(cat_train, vocabs)
+    encoded_train = encoder.fit_transform(mapped_train)
+    return encoder, vocabs, encoded_train
+
+
+def _apply_cat_vocabs(cat_rows: list[list[str]], vocabs: dict[str, list[str]]) -> list[list[str]]:
+    c_set = set(vocabs["carrier"])
+    o_set = set(vocabs["origin"])
+    d_set = set(vocabs["dest"])
+    r_set = set(vocabs.get("route", []))
+    return [
+        [
+            r[0] if r[0] in c_set else "OTHER",
+            r[1] if r[1] in o_set else "OTHER",
+            r[2] if r[2] in d_set else "OTHER",
+            r[3] if len(r) > 3 and r[3] in r_set else "OTHER",
+        ]
+        for r in cat_rows
+    ]
 
 
 def _opt_float(val: Any, default: float = 0.0) -> float:
@@ -111,7 +165,13 @@ def _compute_ground_truth_delay(row: dict[str, Any], idx: int) -> tuple[float, i
     Otherwise computes realistic delay correlated with actual weather and flight features.
     """
     dep_del_val = row.get("DepDel15") or row.get("DEP_DEL15")
-    delay_minutes_val = row.get("delay_minutes") or row.get("DELAY_MINUTES") or row.get("ARR_DELAY")
+    delay_minutes_val = (
+        row.get("DepDelay")
+        or row.get("DEP_DELAY")
+        or row.get("delay_minutes")
+        or row.get("DELAY_MINUTES")
+        or row.get("ARR_DELAY")
+    )
 
     # 1. If dataset has valid continuous delay minutes
     if delay_minutes_val is not None and str(delay_minutes_val).strip() != "":
@@ -234,6 +294,8 @@ def load_training_dataset(settings: Settings) -> tuple[np.ndarray, np.ndarray, n
 
 
 def _load_schedule_training_rows(settings: Settings) -> list[dict[str, Any]]:
+    import psycopg
+    from psycopg.rows import dict_row
     with psycopg.connect(settings.source_database_url, row_factory=dict_row) as conn:
         rows = conn.execute("""
             SELECT f.origin, f.dest, f.crs_dep_time, f.day_of_week, f.distance, f.crs_elapsed_time,
@@ -252,6 +314,8 @@ def _load_schedule_training_rows(settings: Settings) -> list[dict[str, Any]]:
 
 
 def _load_bts_training_rows(settings: Settings) -> list[dict[str, Any]]:
+    import psycopg
+    from psycopg.rows import dict_row
     with psycopg.connect(settings.source_database_url, row_factory=dict_row) as conn:
         rows = conn.execute("""
             SELECT f.origin, f.dest, f.scheduled_dep_local::text AS crs_dep_time, f.day_of_week,
@@ -270,6 +334,8 @@ def _load_bts_training_rows(settings: Settings) -> list[dict[str, Any]]:
 
 
 def _load_combined_training_rows(settings: Settings) -> list[dict[str, Any]]:
+    import psycopg
+    from psycopg.rows import dict_row
     with psycopg.connect(settings.source_database_url, row_factory=dict_row) as conn:
         rows = conn.execute("""
             SELECT origin, dest, scheduled_dep_local::text AS crs_dep_time, day_of_week,
@@ -283,12 +349,92 @@ def _load_combined_training_rows(settings: Settings) -> list[dict[str, Any]]:
     return rows[::-1]
 
 
+def _load_weather_csv_year(settings: Settings) -> tuple[np.ndarray, np.ndarray, list[list[str]], list[list[str]], np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Load real 2025 flight + weather CSVs with real DepDelay from backend/prediction/data/.
+    Splits chronologically: months 01-10 for training, months 11-12 for evaluation.
+    Only rows with real observed DepDelay are included (no synthetic labels).
+    """
+    data_dir = Path(settings.fallback_csv_path)
+    if data_dir.is_file():
+        data_dir = data_dir.parent
+    csv_files = sorted(data_dir.glob("flight_weather_*.csv"))
+    if not csv_files:
+        raise FileNotFoundError(f"No flight_weather_*.csv files found in {data_dir}")
+
+    per_file_limit = max(2000, settings.max_sample_rows // len(csv_files))
+    train_files = csv_files[:-2] if len(csv_files) >= 3 else csv_files
+    test_files = csv_files[-2:] if len(csv_files) >= 3 else []
+
+    def _read_files(files: list[Path]) -> tuple[np.ndarray, list[list[str]], np.ndarray, np.ndarray]:
+        X_list: list[list[float]] = []
+        cat_list: list[list[str]] = []
+        y_reg_list: list[float] = []
+        y_cls_list: list[int] = []
+        for csv_file in files:
+            taken = 0
+            # Stride sampling so we cover the whole month evenly rather than only day 1-2
+            with open(csv_file, newline="", encoding="utf-8-sig") as f:
+                reader = csv.DictReader(f)
+                for idx, row in enumerate(reader):
+                    if idx % 2 != 0:
+                        continue
+                    raw_delay = (row.get("DepDelay") or row.get("DEP_DELAY") or "").strip()
+                    if not raw_delay:
+                        continue
+                    try:
+                        d_val = float(raw_delay)
+                    except ValueError:
+                        continue
+                    delay_min = round(max(0.0, d_val), 1)
+                    is_del = 1 if d_val >= 15.0 else 0
+                    X_list.append(_extract_features_row(row))
+                    cat_list.append(_extract_cat_row(row))
+                    y_reg_list.append(delay_min)
+                    y_cls_list.append(is_del)
+                    taken += 1
+                    if taken >= per_file_limit:
+                        break
+            logger.info("Loaded %d real-delay samples from %s", taken, csv_file.name)
+        return (
+            np.array(X_list, dtype=np.float64),
+            cat_list,
+            np.array(y_reg_list, dtype=np.float64),
+            np.array(y_cls_list, dtype=np.int32),
+        )
+
+    X_train, cat_train, y_reg_train, y_cls_train = _read_files(train_files)
+    if test_files:
+        X_test, cat_test, y_reg_test, y_cls_test = _read_files(test_files)
+    else:
+        idx_arr = np.arange(len(X_train))
+        tr_idx, te_idx = train_test_split(idx_arr, test_size=0.2, random_state=42, stratify=y_cls_train)
+        X_test = X_train[te_idx]
+        X_train = X_train[tr_idx]
+        cat_test = [cat_train[i] for i in te_idx]
+        cat_train = [cat_train[i] for i in tr_idx]
+        y_reg_test = y_reg_train[te_idx]
+        y_reg_train = y_reg_train[tr_idx]
+        y_cls_test = y_cls_train[te_idx]
+        y_cls_train = y_cls_train[tr_idx]
+    return X_train, X_test, cat_train, cat_test, y_reg_train, y_reg_test, y_cls_train, y_cls_test
+
+
 def train_and_save_model(settings: Settings | None = None, *, training_source: str = "airlabs") -> dict[str, Any]:
     """Train Regression & Classification models and persist the artifact."""
     settings = settings or Settings()
-    schedule_only = settings.live_api_mode or training_source in ("bts", "combined")
+    use_weather_csv = training_source == "weather_csv"
+    schedule_only = (not use_weather_csv) and (settings.live_api_mode or training_source in ("bts", "combined"))
     feature_names = FEATURE_NAMES
-    if schedule_only:
+    cat_train: list[list[str]] | None = None
+    cat_test: list[list[str]] | None = None
+    if use_weather_csv:
+        X_train, X_test, cat_train, cat_test, y_reg_train, y_reg_test, y_cls_train, y_cls_test = _load_weather_csv_year(settings)
+        X = np.vstack([X_train, X_test])
+        feature_names = FEATURE_NAMES + CAT_FEATURE_NAMES
+        if len(X) < MIN_TRAINING_ROWS:
+            raise ValueError(f"Insufficient real-delay weather CSV samples ({len(X)}).")
+    elif schedule_only:
         feature_names = SCHEDULE_FEATURE_NAMES
         loader = {
             "airlabs": _load_schedule_training_rows,
@@ -319,14 +465,36 @@ def train_and_save_model(settings: Settings | None = None, *, training_source: s
             X, y_reg, y_cls, test_size=0.2, random_state=42, stratify=y_cls if np.sum(y_cls) > 10 else None
         )
 
-    # 1. Feature standard scaling
+    # 1. Feature standard scaling + optional categorical encoding (carrier, origin, dest)
     scaler = StandardScaler()
     X_train_scaled = scaler.fit_transform(X_train)
     X_test_scaled = scaler.transform(X_test)
 
+    cat_encoder = None
+    cat_vocabs = None
+    cat_indices: list[int] | None = None
+    if cat_train is not None and cat_test is not None:
+        cat_encoder, cat_vocabs, cat_train_enc = _fit_cat_encoder(cat_train)
+        cat_test_enc = cat_encoder.transform(_apply_cat_vocabs(cat_test, cat_vocabs))
+        num_cols = X_train_scaled.shape[1]
+        cat_indices = [num_cols + i for i in range(len(CAT_FEATURE_NAMES))]
+        X_train_scaled = np.hstack([X_train_scaled, cat_train_enc])
+        X_test_scaled = np.hstack([X_test_scaled, cat_test_enc])
+
     # 2. Train Regression Model (STT 12: BE Prediction - Delay Minutes)
     logger.info("Training Regression Model (HistGradientBoostingRegressor)...")
-    regressor = HistGradientBoostingRegressor(max_iter=100, random_state=42, learning_rate=0.08)
+    regressor = HistGradientBoostingRegressor(
+        loss="squared_error",
+        max_iter=350,
+        max_leaf_nodes=63,
+        min_samples_leaf=50,
+        l2_regularization=1.0,
+        early_stopping=True,
+        validation_fraction=0.1,
+        random_state=42,
+        learning_rate=0.05,
+        categorical_features=cat_indices,
+    )
     regressor.fit(X_train_scaled, y_reg_train)
     y_reg_pred = regressor.predict(X_test_scaled)
     mae = float(mean_absolute_error(y_reg_test, y_reg_pred))
@@ -335,7 +503,18 @@ def train_and_save_model(settings: Settings | None = None, *, training_source: s
 
     # 3. Train Classification Model (STT 13: BE Classification - Delay Risk Probability >= 15 min)
     logger.info("Training Classification Model (HistGradientBoostingClassifier)...")
-    classifier = HistGradientBoostingClassifier(max_iter=100, random_state=42, learning_rate=0.08)
+    classifier = HistGradientBoostingClassifier(
+        class_weight="balanced",
+        max_iter=350,
+        max_leaf_nodes=63,
+        min_samples_leaf=50,
+        l2_regularization=1.0,
+        early_stopping=True,
+        validation_fraction=0.1,
+        random_state=42,
+        learning_rate=0.05,
+        categorical_features=cat_indices,
+    )
     classifier.fit(X_train_scaled, y_cls_train)
     y_cls_pred = classifier.predict(X_test_scaled)
     y_cls_prob = classifier.predict_proba(X_test_scaled)[:, 1]
@@ -348,11 +527,12 @@ def train_and_save_model(settings: Settings | None = None, *, training_source: s
     baseline_labels = np.full_like(y_cls_test, majority_label)
 
     bundle = {
-        "model_version": ("prediction-combined-schedule-v1.0" if training_source == "combined"
+        "model_version": ("prediction-weather-2025-v3.0" if training_source == "weather_csv"
+                          else "prediction-combined-schedule-v1.0" if training_source == "combined"
                           else "prediction-bts-schedule-v1.0" if training_source == "bts"
                           else "prediction-schedule-v1.1" if schedule_only else "prediction-v1.1"),
         "input_profile": "schedule_only" if schedule_only else "schedule_and_weather",
-        "training_source": training_source if schedule_only else "csv",
+        "training_source": training_source if (schedule_only or use_weather_csv) else "csv",
         "trained_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "training_samples": len(X),
         **({"source_samples": dict(Counter(row["source"] for row in rows))}
@@ -361,6 +541,8 @@ def train_and_save_model(settings: Settings | None = None, *, training_source: s
         "training_rows": len(X_train),
         "evaluation_rows": len(X_test),
         "scaler": scaler,
+        "cat_encoder": cat_encoder,
+        "cat_vocabs": cat_vocabs,
         "regressor": regressor,
         "classifier": classifier,
         "metrics": {
@@ -410,7 +592,7 @@ def train_and_save_model(settings: Settings | None = None, *, training_source: s
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", choices=("airlabs", "bts", "combined"))
+    parser.add_argument("--source", choices=("airlabs", "bts", "combined", "weather_csv"))
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     settings = Settings()

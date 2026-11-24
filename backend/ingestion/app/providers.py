@@ -157,6 +157,31 @@ def normalize_weather(raw, fetched_at):
     }
 
 
+def normalize_weather_forecast(raw, fetched_at):
+    """Normalize OpenWeather 5-day/3-hour forecast list into compact per-slot weather records."""
+    entries = []
+    for item in raw.get("list") or []:
+        if not isinstance(item, dict):
+            continue
+        dt_val = number(item.get("dt"))
+        if dt_val is None:
+            continue
+        main, wind = item.get("main", {}), item.get("wind", {})
+        speed, gust, visibility = number(wind.get("speed")), number(wind.get("gust")), number(item.get("visibility"))
+        rain_3h = number(item.get("rain", {}).get("3h")) or 0.0
+        snow_3h = number(item.get("snow", {}).get("3h")) or 0.0
+        entries.append({
+            "forecast_at": datetime.fromtimestamp(dt_val, timezone.utc).isoformat(),
+            "temperature_c": number(main.get("temp")),
+            "pressure_hpa": number(main.get("pressure")),
+            "wind_speed_kmh": round(speed * 3.6, 2) if speed is not None else None,
+            "wind_gust_kmh": round(gust * 3.6, 2) if gust is not None else None,
+            "visibility_km": visibility / 1000 if visibility is not None else None,
+            "precipitation_mm": round((rain_3h + snow_3h) / 3.0, 2),
+        })
+    return {"fetched_at": fetched_at, "source": "openweather_forecast", "entries": entries}
+
+
 class LiveProviders:
     def __init__(self, settings, repository, transport=None, raw_store=None):
         self.settings, self.store = settings, LiveStore(repository)
@@ -251,6 +276,24 @@ class LiveProviders:
         await asyncio.to_thread(self.store.weather, code, normalized)
         await asyncio.to_thread(self.store.cache, key, normalized)
 
+    async def weather_forecast(self, client, code, airport):
+        """Fetch and cache OpenWeather 5-day/3-hour forecast (3h TTL) for tomorrow flight predictions."""
+        if not self.settings.openweather_api_key.get_secret_value() or number(airport.get("lat")) is None or number(airport.get("lng")) is None:
+            return
+        key = f"weather_forecast:{code}"
+        cached, epoch = await asyncio.to_thread(self.store.cached, key)
+        if cached and datetime.now(timezone.utc).timestamp() - epoch < 10800:
+            return
+        secret = self.settings.openweather_api_key.get_secret_value()
+        raw, _ = await self.request(
+            client, "openweather", "https://api.openweathermap.org/data/2.5/forecast",
+            {"lat": airport["lat"], "lon": airport["lng"], "units": "metric", "appid": secret},
+            "default", self.settings.openweather_monthly_budget, self.settings.openweather_reset_day,
+            secret, airport_code=code,
+        )
+        normalized = normalize_weather_forecast(raw, datetime.now(timezone.utc).isoformat())
+        await asyncio.to_thread(self.store.cache, key, normalized)
+
     async def fetch(self):
         fetched = datetime.now(timezone.utc).isoformat()
         rows, warnings, seen = [], [], set()
@@ -309,6 +352,7 @@ class LiveProviders:
                     try:
                         airport, _ = await asyncio.to_thread(self.store.cached, f"airport:{code}")
                         await self.weather(client, code, airport or {})
+                        await self.weather_forecast(client, code, airport or {})
                     except ProviderError as exc:
                         warnings.append(str(exc))
         if not self.settings.openweather_api_key.get_secret_value():

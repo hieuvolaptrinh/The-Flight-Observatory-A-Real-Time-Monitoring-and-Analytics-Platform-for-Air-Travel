@@ -2,5 +2,7 @@
 !requirements.txt
 !app/
 !app/**
+!models/
+!models/prediction_bundle.joblib
 **/__pycache__/
 **/*.py[cod]
