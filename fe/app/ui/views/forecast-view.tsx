@@ -9,6 +9,7 @@ import {
 import { Icon } from "../components/icons";
 import { Metric } from "../components/metric-card";
 import { ScheduleForecast } from "../components/schedule-forecast";
+import { TrainingSampleMetric } from "../components/dataset-cards";
 
 interface ForecastViewProps {
   scoped: PredictionItem[];
@@ -76,13 +77,14 @@ export function ForecastView({
   }, [safePage, totalPages]);
 
   const forecastHeader = (
-    <>
+    <div className="forecast-summary">
       <ScheduleForecast />
       {scheduleOnly && (
-        <section className="analytics-panel" aria-label="Phạm vi dự báo độ trễ">
-          <label>
+        <section className="panel analytics-panel forecast-scope" aria-label="Phạm vi dự báo độ trễ">
+          <div className="panel-heading"><h2>Phạm vi dự báo độ trễ</h2></div>
+          <label className="forecast-scope-toggle">
             <input type="checkbox" checked={tomorrowOnly} onChange={event => setTomorrowOnly(event.target.checked)} />
-            {" "}Chỉ xem chuyến ngày mai theo giờ sân bay khởi hành
+            Chỉ xem chuyến ngày mai theo giờ sân bay khởi hành
           </label>
           {evaluatedAt && (
             <p>Lần dự báo đã lưu: <time dateTime={evaluatedAt}>{new Date(evaluatedAt).toLocaleString("vi-VN")}</time></p>
@@ -92,39 +94,46 @@ export function ForecastView({
           )}
         </section>
       )}
-    </>
+    </div>
   );
 
   if (!scoped.length) {
     return (
       <>
+        <section className="metrics metrics-strip forecast-metrics" aria-label="Dữ liệu huấn luyện">
+          <TrainingSampleMetric />
+        </section>
         {forecastHeader}
-        <section className="analytics-panel" aria-label="Dự báo độ trễ từng chuyến">
-          <h2>Dự báo độ trễ từng chuyến</h2>
+        <section className="panel analytics-panel" aria-label="Dự báo độ trễ từng chuyến">
+          <div className="panel-heading"><h2>Dự báo độ trễ từng chuyến</h2></div>
           <p role="status">{predictionStatus}</p>
         </section>
       </>
     );
   }
 
+  const airportDelays = [...new Set(scoped.map(prediction => prediction.origin))].slice(0, 8).map(code => {
+    const flights = scoped.filter(prediction => prediction.origin === code);
+    return { code, value: flights.reduce((sum, prediction) => sum + prediction.delay, 0) / flights.length };
+  });
+  const airportScale = Math.max(45, ...airportDelays.map(airport => airport.value));
+
   return (
     <>
-      {forecastHeader}
-      <section className="metrics" aria-label="Chỉ số dự báo">
+      <section className="metrics metrics-strip forecast-metrics" aria-label="Chỉ số dự báo">
         <Metric
           title="Chuyến bay được đánh giá"
           value={scoped.length}
           unit="chuyến"
           icon="plane"
-          note="Dựa trên tập chuyến bay thực tế trong PostgreSQL"
+          note="Theo bộ lọc hiện tại"
         />
         <Metric
-          title="Delay dự kiến trung bình"
+          title="Độ trễ dự kiến trung bình"
           value={forecastAvg}
           decimals={1}
           unit="phút"
           icon="clock"
-          note="Trung bình các chuyến theo bộ lọc"
           color="blue"
         />
         <Metric
@@ -141,39 +150,33 @@ export function ForecastView({
           decimals={1}
           unit="%"
           icon="chart"
-          note="Trung bình xác suất phân loại"
           color="purple"
         />
+        <TrainingSampleMetric />
       </section>
+      {forecastHeader}
 
       <div className="forecast-charts">
         <section className="panel">
           <div className="panel-heading">
             <div>
-              <h2>Delay dự kiến theo sân bay khởi hành</h2>
-              <p>Thời gian trễ trung bình dự kiến tại các sân bay trọng điểm</p>
+              <h2>Độ trễ dự kiến theo sân bay khởi hành</h2>
             </div>
-            <span className="chart-unit">ĐƠN VỊ: PHÚT</span>
+            <span className="chart-unit">Phút</span>
           </div>
           <div className="airport-bars">
-            {[...new Set(scoped.map(prediction => prediction.origin))].slice(0, 8).map(code => {
-              const rows = scoped.filter(p => p.origin === code);
-              const value = rows.length
-                ? rows.reduce((s, p) => s + p.delay, 0) / rows.length
-                : 0;
-              return (
-                <div className="airport-bar" key={code}>
-                  <span className="airport-bar-value">{value.toFixed(1)}</span>
-                  <div className="airport-bar-track">
-                    <div
-                      style={{ height: `${Math.min(100, (value / 45) * 100)}%` }}
-                      className={value >= 25 ? "bar-coral" : "bar-teal"}
-                    />
-                  </div>
-                  <strong>{code}</strong>
+            {airportDelays.map(({ code, value }) => (
+              <div className="airport-bar" key={code}>
+                <strong>{code}</strong>
+                <div className="airport-bar-track" aria-hidden="true">
+                  <div
+                    style={{ width: `${Math.max(0, value) / airportScale * 100}%` }}
+                    className={value >= 25 ? "bar-coral" : "bar-teal"}
+                  />
                 </div>
-              );
-            })}
+                <span className="airport-bar-value">{value.toFixed(1)}</span>
+              </div>
+            ))}
           </div>
         </section>
 
@@ -212,10 +215,7 @@ export function ForecastView({
                           : "Xác suất dưới 30%"}
                     </small>
                   </span>
-                  <strong>
-                    {count}
-                    <small>chuyến</small>
-                  </strong>
+                  <strong>{count} <small>chuyến</small></strong>
                   <span
                     className={`risk-mini-bar ${r}`}
                     style={{

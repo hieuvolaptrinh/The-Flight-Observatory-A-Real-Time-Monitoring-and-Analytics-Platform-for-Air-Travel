@@ -95,6 +95,8 @@ export interface ServerFlightMeta {
     carriers: string[];
   };
   last_batch?: {
+    batch_id?: string;
+    created_at?: string;
     window_start?: number;
     window_end?: number;
     inserted_count?: number;

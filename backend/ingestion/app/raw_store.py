@@ -134,13 +134,21 @@ class RawStore:
         with self.connect() as conn:
             rows = conn.execute(self.sql(f"""
                 SELECT f.raw_id, f.airline_iata, f.flight_number, f.dep_iata, f.arr_iata,
-                       f.dep_time, f.arr_time, f.processing_status
+                       f.dep_time, f.arr_time, f.processing_status, f.raw_json, f.processed_flight_key
                 FROM raw_flights f JOIN raw_api_responses r USING (response_id)
                 WHERE r.provider='airlabs' AND r.endpoint LIKE ?
                   AND {timestamp} BETWEEN {bound} AND {bound}
                 ORDER BY {timestamp}, f.response_id, f.row_index
             """), ("%/schedules", start, end)).fetchall()
-        return [dict(row) for row in rows]
+        result = []
+        for row in rows:
+            flight = dict(row)
+            raw = json.loads(flight.pop("raw_json"))
+            for field in ("dep_estimated", "arr_estimated"):
+                value = raw.get(field) if isinstance(raw, dict) else None
+                flight[field] = value if isinstance(value, str) and value else None
+            result.append(flight)
+        return result
 
     def flight_batches(self, limit):
         with self.connect() as conn:

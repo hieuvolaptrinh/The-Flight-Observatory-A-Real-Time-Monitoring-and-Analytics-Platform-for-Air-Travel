@@ -2,11 +2,12 @@
 
 import Image from "next/image";
 import Link from "next/link";
+import { useState } from "react";
 import { ViewMode } from "./flight-types";
 import { useFlightObservatory } from "./hooks/use-flight-observatory";
 import { Icon } from "./components/icons";
 import { TopHeader } from "./components/top-header";
-import { DatasetCards } from "./components/dataset-cards";
+import { IngestionOverview } from "./components/ingestion-overview";
 import { FilterBar } from "./components/filter-bar";
 import { BottomNavDock } from "./components/bottom-nav-dock";
 import { FlightsView } from "./views/flights-view";
@@ -17,6 +18,7 @@ import { AnalyticsView } from "./views/analytics-view";
 
 export default function Dashboard({ view }: { view: ViewMode }) {
   const obs = useFlightObservatory(view);
+  const [ingestionRunning, setIngestionRunning] = useState(false);
   const visibleErrors = Object.entries(obs.apiErrors).filter(([service, error]) => error && (
     service === "ingestion" && !obs.isAnalytics || service === "clustering" && (obs.isFlights || obs.isClustering)
     || service === "prediction" && obs.isForecast || service === "raw" && obs.isFlights && obs.dataLayer === "raw"
@@ -74,6 +76,7 @@ export default function Dashboard({ view }: { view: ViewMode }) {
         showRun={obs.isForecast || obs.isFlights || obs.isClustering}
         showUsFlag={obs.isOverview}
         onExportCsv={obs.exportCsv}
+        onIngestionActivityChange={obs.isOverview ? setIngestionRunning : undefined}
       />
 
       <main className="main-workspace">
@@ -85,8 +88,6 @@ export default function Dashboard({ view }: { view: ViewMode }) {
         )}
         {visibleErrors.map(([service, error]) => <p className="api-error" role="alert" key={service}>{error}</p>)}
         {!obs.isFlights && filters}
-
-        {obs.isForecast && <DatasetCards /> }
 
         {obs.isFlights && (
           <FlightsView
@@ -192,6 +193,14 @@ export default function Dashboard({ view }: { view: ViewMode }) {
             hourly={obs.serverMeta?.hourly ?? []}
             onTime={obs.statusCounts.on_time}
             unknown={obs.statusCounts.unknown}
+          />
+        )}
+        {obs.isOverview && (
+          <IngestionOverview
+            jobRunning={ingestionRunning}
+            lastFlightBatch={obs.serverMeta ? obs.serverMeta.last_batch ?? null : undefined}
+            retryFlightStats={Boolean(obs.apiErrors.ingestion)}
+            refreshFlightStats={() => obs.fetchIngestionFlights(true)}
           />
         )}
       </main>

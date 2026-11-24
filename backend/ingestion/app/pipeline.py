@@ -243,10 +243,12 @@ class Pipeline:
 
     async def run(self) -> PipelineOutput:
         payload = await self.providers.fetch()
-        counts = await self.ingest_payload(payload) if payload["data"] else {"inserted_count": 0}
-        if payload["data"]:
-            self.providers.last_status.update(state="updated", counts=counts)
-            await asyncio.to_thread(self.providers.store.cache, "ingestion_status", self.providers.last_status)
+        status = self.providers.last_status
+        if payload["data"] or status.get("schedule_requests_succeeded"):
+            status["counts"] = await self.ingest_payload(payload)
+            if payload["data"]:
+                status["state"] = "updated"
+            await asyncio.to_thread(self.providers.store.cache, "ingestion_status", status)
         if payload["data"]:
             asyncio.create_task(self._notify_downstream())
         queried = await asyncio.to_thread(self.repository.query_flights, limit=200, offset=0)

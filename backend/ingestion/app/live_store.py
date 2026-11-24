@@ -63,6 +63,7 @@ class LiveStore:
                 conn.execute("ALTER TABLE ingestion_batches ADD COLUMN IF NOT EXISTS updated_count INTEGER NOT NULL DEFAULT 0")
                 conn.execute("ALTER TABLE ingested_flights ADD COLUMN IF NOT EXISTS raw_response_id TEXT")
                 conn.execute("ALTER TABLE ingested_flights ADD COLUMN IF NOT EXISTS raw_row_index INTEGER")
+                conn.execute("ALTER TABLE ingested_flights ADD COLUMN IF NOT EXISTS batch_action TEXT")
                 conn.execute("ALTER TABLE airport_weather ADD COLUMN IF NOT EXISTS raw_response_id TEXT")
             else:
                 conn.executescript(LIVE_SCHEMA)
@@ -80,7 +81,8 @@ class LiveStore:
                 if not any(row["name"] == "updated_count" for row in conn.execute("PRAGMA table_info(ingestion_batches)")):
                     conn.execute("ALTER TABLE ingestion_batches ADD COLUMN updated_count INTEGER NOT NULL DEFAULT 0")
                 for table, column, kind in (("ingested_flights", "raw_response_id", "TEXT"),
-                        ("ingested_flights", "raw_row_index", "INTEGER"), ("airport_weather", "raw_response_id", "TEXT")):
+                        ("ingested_flights", "raw_row_index", "INTEGER"), ("ingested_flights", "batch_action", "TEXT"),
+                        ("airport_weather", "raw_response_id", "TEXT")):
                     if not any(row["name"] == column for row in conn.execute(f"PRAGMA table_info({table})")):
                         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
             # Carry the last poll forward when upgrading an existing database.

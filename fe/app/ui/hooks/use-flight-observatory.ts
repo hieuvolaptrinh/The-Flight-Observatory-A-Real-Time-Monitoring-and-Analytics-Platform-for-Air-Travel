@@ -255,12 +255,12 @@ export function useFlightObservatory(view: ViewMode) {
   }, [isOverview, isFlights, isClustering, isForecast, fetchIngestionFlights, fetchClusteringResults, fetchPredictions]);
 
   useEffect(() => {
-    if (!(isFlights || isOverview) || !autoPollEnabled) return;
+    if (!isFlights || !autoPollEnabled) return;
     const interval = setInterval(() => {
       fetchIngestionFlights(true);
     }, 8000);
     return () => clearInterval(interval);
-  }, [isFlights, isOverview, autoPollEnabled, fetchIngestionFlights]);
+  }, [isFlights, autoPollEnabled, fetchIngestionFlights]);
 
   useEffect(() => {
     if (!isFlights || dataLayer !== "raw" || !autoPollEnabled) return;

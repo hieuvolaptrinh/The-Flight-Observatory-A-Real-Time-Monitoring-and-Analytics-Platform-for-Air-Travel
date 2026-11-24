@@ -9,7 +9,10 @@ type IngestionHealth = {
   job_running: boolean;
 };
 
-export function IngestionCountdown({ direct }: { direct: boolean }) {
+export function IngestionCountdown({ direct, onActivityChange }: {
+  direct: boolean;
+  onActivityChange?: (running: boolean) => void;
+}) {
   const base = direct ? "http://127.0.0.1:2004" : API_BASE.replace(/\/$/, "") + "/ingestion";
   const [label, setLabel] = useState("Đang đọc lịch");
   const [enabled, setEnabled] = useState<boolean | null>(null);
@@ -44,6 +47,7 @@ export function IngestionCountdown({ direct }: { direct: boolean }) {
       health = next;
       deadline = performance.now() + (next.next_run_in_seconds ?? 0) * 1000;
       setEnabled(next.scheduler_enabled);
+      onActivityChange?.(next.job_running);
       updateLabel();
     }
 
@@ -63,6 +67,7 @@ export function IngestionCountdown({ direct }: { direct: boolean }) {
           health = undefined;
           setEnabled(null);
           setLabel("Chưa có lịch");
+          onActivityChange?.(false);
           return;
         }
         showStatus(next);
@@ -71,9 +76,19 @@ export function IngestionCountdown({ direct }: { direct: boolean }) {
           health = undefined;
           setEnabled(null);
           setLabel("Mất kết nối");
+          onActivityChange?.(false);
         }
       } finally {
-        if (!controller.signal.aborted && current === revision) timer = setTimeout(sync, 5000);
+        if (!controller.signal.aborted && current === revision) {
+          let nextSyncIn = 10000;
+          if (onActivityChange && health) {
+            if (health.job_running) nextSyncIn = 800;
+            else if (health.next_run_in_seconds !== null) {
+              nextSyncIn = Math.min(nextSyncIn, Math.max(800, deadline - performance.now() + 150));
+            }
+          }
+          timer = setTimeout(sync, nextSyncIn);
+        }
       }
     }
 
@@ -107,7 +122,7 @@ export function IngestionCountdown({ direct }: { direct: boolean }) {
       clearTimeout(timer);
       clearInterval(ticker);
     };
-  }, [base]);
+  }, [base, onActivityChange]);
 
   return (
     <>

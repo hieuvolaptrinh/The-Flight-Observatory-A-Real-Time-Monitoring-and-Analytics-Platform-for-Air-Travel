@@ -3,6 +3,7 @@ import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime, timezone, timedelta
 import hashlib
+from itertools import count
 import json
 import logging
 import math
@@ -298,6 +299,7 @@ class LiveProviders:
         fetched = datetime.now(timezone.utc).isoformat()
         rows, warnings, seen = [], [], set()
         pages = 0
+        max_pages = self.settings.airlabs_max_pages
         async with httpx.AsyncClient(timeout=20, transport=self.transport) as client:
             for account in self.accounts:
                 if not account.key:
@@ -306,10 +308,13 @@ class LiveProviders:
                 for code in account.airports:
                     # A failed airport must not prevent processing another account/airport.
                     try:
-                        for page in range(self.settings.airlabs_max_pages):
+                        previous_page = None
+                        page_numbers = range(max_pages) if max_pages else count()
+                        for page in page_numbers:
                             payload, response_id = await self.airlabs(client, account, "schedules", {"dep_iata": code, "limit": 50, "offset": page*50})
                             pages += 1
-                            for row_index, raw in enumerate(payload["response"]):
+                            schedule_rows = payload["response"]
+                            for row_index, raw in enumerate(schedule_rows):
                                 if not isinstance(raw, dict) or raw.get("dep_iata") != code:
                                     await asyncio.to_thread(self.raw_store.mark, response_id, row_index, "rejected", reason="Invalid row or departure airport outside requested scope")
                                     continue
@@ -342,11 +347,15 @@ class LiveProviders:
                                         flight_key=record["FLIGHT_KEY"] if record else None)
                             more = payload.get("request", {}).get("has_more")
                             if more is None:
-                                more = len(payload["response"]) == 50
+                                more = len(schedule_rows) == 50
                             if not more:
                                 break
-                            if page + 1 == self.settings.airlabs_max_pages:
+                            if max_pages and page + 1 == max_pages:
                                 warnings.append(f"{code}: page cap reached; coverage is partial")
+                            if not max_pages and (not schedule_rows or schedule_rows == previous_page):
+                                warnings.append(f"{code}: AirLabs pagination stopped advancing; coverage is partial")
+                                break
+                            previous_page = schedule_rows
                     except ProviderError as exc:
                         warnings.append(f"{account.name}/{code}: {exc}")
                     try:

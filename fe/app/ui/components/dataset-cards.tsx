@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { apiRequest } from "../api-client";
 import { Metric } from "./metric-card";
 
-export function DatasetCards() {
+export function TrainingSampleMetric() {
   const [samples, setSamples] = useState<number>();
   const [failed, setFailed] = useState(false);
 
@@ -14,11 +14,8 @@ export function DatasetCards() {
     return () => request.abort();
   }, []);
 
-  if (failed) return <p className="analytics-empty" role="status">Chưa tải được số mẫu huấn luyện.</p>;
   return (
-    <section className="metrics" aria-label="Dữ liệu huấn luyện">
-      <Metric title="Mẫu đủ điều kiện huấn luyện" value={samples ?? "…"}
-        unit="mẫu" icon="chart" note="Có số phút chậm khởi hành thực tế và đủ đặc trưng lịch bay" />
-    </section>
+    <Metric title="Mẫu đủ điều kiện huấn luyện" value={failed ? "—" : samples ?? "…"}
+      unit="mẫu" icon="chart" note={failed ? "Chưa tải được số mẫu" : "Có độ trễ thực tế và đủ dữ liệu lịch bay"} />
   );
 }

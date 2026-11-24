@@ -203,6 +203,104 @@ def test_pagination_is_capped_and_counted(repo):
     assert any("partial" in warning for warning in providers.last_status["warnings"])
 
 
+@pytest.mark.parametrize("repeated_page", [False, True])
+def test_full_schedule_pagination(repo, repeated_page):
+    offsets = []
+
+    def handler(request):
+        if request.url.path.endswith("/airports"):
+            return httpx.Response(200, json={"response": [AIRPORTS[request.url.params["iata_code"]]]})
+        if not request.url.path.endswith("/schedules"):
+            return httpx.Response(200, json=WEATHER)
+        offset = int(request.url.params["offset"])
+        offsets.append(offset)
+        assert offset in (0, 50)
+        flight_number = "123" if offset == 0 or repeated_page else "124"
+        return httpx.Response(200, json={
+            "response": [{**SCHEDULE, "flight_number": flight_number}],
+            "request": {"has_more": offset == 0 or repeated_page},
+        })
+
+    pipeline = Pipeline(settings(repo, airlabs_max_pages=0), repo)
+    pipeline.providers.transport = httpx.MockTransport(handler)
+    asyncio.run(pipeline.run())
+
+    assert offsets == [0, 50]
+    assert repo.query_flights()["metadata"]["total_stored"] == (1 if repeated_page else 2)
+    assert any("pagination stopped advancing" in warning
+               for warning in pipeline.providers.last_status["warnings"]) == repeated_page
+
+
+def test_latest_poll_includes_raw_when_all_rows_are_rejected(repo):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+
+    schedule_rows = [SCHEDULE]
+
+    def handler(request):
+        if request.url.path.endswith("/schedules"):
+            return httpx.Response(200, json={"response": schedule_rows, "request": {"has_more": False}})
+        if request.url.path.endswith("/airports"):
+            return httpx.Response(200, json={"response": [AIRPORTS[request.url.params["iata_code"]]]})
+        return httpx.Response(200, json=WEATHER)
+
+    configured = settings(repo, scheduler_enabled=False)
+    pipeline = Pipeline(configured, repo)
+    pipeline.providers.transport = httpx.MockTransport(handler)
+    with TestClient(create_app(configured, pipeline)) as client:
+        assert client.post("/run").status_code == 200
+        first = client.get("/poll/latest").json()
+        assert first["batch"]["inserted_count"] == 1
+
+        schedule_rows[:] = [{**SCHEDULE, "dep_iata": "LAX"}]
+        assert client.post("/run").status_code == 200
+        latest = client.get("/poll/latest").json()
+
+    assert latest["batch"]["batch_id"] != first["batch"]["batch_id"]
+    assert latest["batch"]["inserted_count"] == latest["batch"]["updated_count"] == 0
+    assert [row["processing_status"] for row in latest["raw"]] == ["rejected"]
+    assert latest["processed"] == []
+    assert repo.query_flights()["metadata"]["total_stored"] == 1
+
+
+def test_latest_poll_prioritizes_changed_flights(repo):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+
+    unchanged = {**SCHEDULE, "flight_number": "101", "dep_time": "2026-11-17 09:00"}
+    changed = {**SCHEDULE, "flight_number": "103", "dep_delayed": 5, "arr_estimated": "2026-11-17 13:15"}
+    inserted = {**SCHEDULE, "flight_number": "102", "dep_time": "2026-11-17 09:30"}
+    schedule_rows = [unchanged, changed]
+
+    def handler(request):
+        if request.url.path.endswith("/schedules"):
+            return httpx.Response(200, json={"response": schedule_rows, "request": {"has_more": False}})
+        if request.url.path.endswith("/airports"):
+            return httpx.Response(200, json={"response": [AIRPORTS[request.url.params["iata_code"]]]})
+        return httpx.Response(200, json=WEATHER)
+
+    configured = settings(repo, scheduler_enabled=False)
+    pipeline = Pipeline(configured, repo)
+    pipeline.providers.transport = httpx.MockTransport(handler)
+    with TestClient(create_app(configured, pipeline)) as client:
+        assert client.post("/run").status_code == 200
+        schedule_rows[:] = [unchanged, inserted, {**changed, "arr_estimated": "2026-11-17 13:35",
+                                                  "dep_estimated": "2026-11-17 10:05"}]
+        assert client.post("/run").status_code == 200
+        latest = client.get("/poll/latest").json()
+
+    assert [(row["flight_code"], row["batch_action"]) for row in latest["processed"]] == [
+        ("AA 103", "updated"), ("AA 102", "inserted"), ("AA 101", "unchanged"),
+    ]
+    assert latest["processed"][0]["delay_minutes"] == 5
+    assert latest["raw"][0]["flight_number"] == "103"
+    for flight in (latest["raw"][0], latest["processed"][0]):
+        assert flight["arr_estimated"] == "2026-11-17 13:35"
+        assert flight["dep_estimated"] == "2026-11-17 10:05"
+        assert flight["previous_estimates"] == {"arr_estimated": "2026-11-17 13:15", "dep_estimated": None}
+    assert latest["processed"][-1]["previous_estimates"] == {}
+
+
 def test_shared_quota_and_airport_assignment(repo):
     config = settings(repo)
     from pydantic import SecretStr

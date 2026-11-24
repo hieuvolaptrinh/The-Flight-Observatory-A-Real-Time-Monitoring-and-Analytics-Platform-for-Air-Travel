@@ -1915,21 +1915,12 @@ td strong {
 /* =========================================================
    DEDICATED CLUSTERING PAGE (/clustering) & OVERVIEW / FORECAST
    ========================================================= */
-.bottom-grid,
-.forecast-charts {
+.bottom-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(340px, 1fr);
   gap: 40px;
-  padding-bottom: 36px;
-  border-bottom: 1px solid var(--border);
 }
 
-.bottom-grid {
-  border-bottom: 0;
-  padding-bottom: 0;
-}
-
-.forecast-charts > section:first-child,
 .bottom-grid > section:first-child {
   padding-right: 40px;
   border-right: 1px solid var(--border);
@@ -2450,49 +2441,40 @@ td strong {
 }
 
 .airport-bars {
-  display: flex;
-  gap: 20px;
-  justify-content: space-around;
-  padding: 12px 0 20px;
-  min-height: 195px;
+  display: grid;
+  gap: 4px;
 }
 
 .airport-bar {
-  display: flex;
+  display: grid;
+  grid-template-columns: 3ch minmax(0, 1fr) 6ch;
   align-items: center;
-  flex-direction: column;
-  flex: 1;
-  max-width: 56px;
-  gap: 8px;
+  gap: 9px;
+  min-height: 22px;
 }
 
 .airport-bar-value {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--ink-secondary);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
 }
 
 .airport-bar-track {
-  height: 110px;
-  width: 100%;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  border-bottom: 1px solid var(--border);
+  height: 8px;
+  background: #edf2f6;
 }
 
 .airport-bar-track > div {
-  width: 30px;
-  min-height: 2px;
-  max-height: 100%;
-  border-radius: 5px 5px 0 0;
+  height: 100%;
 }
 
 .risk-distribution {
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 5px;
 }
 
 .risk-row {
@@ -2500,11 +2482,10 @@ td strong {
   display: flex;
   align-items: center;
   text-align: left;
-  gap: 10px;
+  gap: 8px;
   background: #ffffff;
   border: 1px solid var(--border);
-  border-radius: 9px;
-  padding: 10px 12px;
+  padding: 5px 9px;
   overflow: hidden;
   width: 100%;
 }
@@ -2520,11 +2501,11 @@ td strong {
 }
 
 .risk-symbol {
-  width: 32px;
-  height: 32px;
+  width: 26px;
+  height: 26px;
   display: grid;
   place-items: center;
-  border-radius: 8px;
+  border-radius: 3px;
   background: #ffffff;
   border: 1px solid var(--slate-border);
 }
@@ -2751,13 +2732,11 @@ td strong {
 }
 
 @media (max-width: 1220px) {
-  .bottom-grid,
-  .forecast-charts {
+  .bottom-grid {
     grid-template-columns: 1fr;
     gap: 32px;
   }
 
-  .forecast-charts > section:first-child,
   .bottom-grid > section:first-child {
     padding-right: 0;
     border-right: 0;
@@ -2941,42 +2920,52 @@ td strong {
 }
 
 
+:is([data-view="analytics"], [data-view="forecast"]) .main-workspace {
+  padding: 16px clamp(16px, 2.2vw, 28px) 40px;
+  gap: 14px;
+}
+
 .analytics-page {
   display: grid;
-  gap: 18px;
+  gap: 12px;
+}
+
+.analytics-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 14px;
+  padding: 8px 10px;
+  background: #f8fafc;
+  border-block: 1px solid var(--border);
 }
 
 .analytics-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 12px;
+  gap: 7px;
 }
 
 .analytics-field {
   display: grid;
-  gap: 5px;
+  gap: 3px;
   color: var(--ink-secondary);
   font-size: 12px;
   font-weight: 600;
 }
 
-.analytics-date-controls {
-  gap: 8px;
-}
-
 .analytics-date-controls input[type="date"] {
   box-sizing: border-box;
-  width: 150px;
+  width: 137px;
   max-width: 100%;
-  min-height: 36px;
-  padding: 5px 10px;
+  min-height: 32px;
+  padding: 4px 8px;
   border: 1px solid var(--slate-border);
-  border-radius: 6px;
   background: var(--surface);
   color: var(--ink);
   font: inherit;
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 500;
   color-scheme: light;
 }
@@ -3004,18 +2993,28 @@ td strong {
 }
 
 .analytics-controls > button {
-  min-height: 36px;
-  padding: 6px 12px;
+  min-height: 32px;
+  padding: 4px 9px;
   border: 1px solid var(--slate-border);
-  border-radius: 6px;
   background: var(--surface);
   color: var(--ink);
   font: inherit;
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .analytics-controls > button:enabled {
   cursor: pointer;
+}
+
+.analytics-controls > button:enabled:hover {
+  border-color: var(--emerald);
+}
+
+.analytics-controls > .analytics-primary-action {
+  background: #edf9f3;
+  border-color: #a7e3ca;
+  color: var(--emerald-dark);
+  font-weight: 700;
 }
 
 .analytics-controls > button:disabled {
@@ -3024,47 +3023,94 @@ td strong {
 
 .analytics-charts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 405px), 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 305px), 1fr));
+  gap: 12px 16px;
 }
 
-.analytics-panel {
-  min-width: 0;
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface);
+.analytics-group {
+  display: grid;
+  gap: 9px;
 }
 
-.analytics-panel h2 {
+.analytics-group + .analytics-group {
+  padding-top: 8px;
+}
+
+.analytics-group h2 {
   margin: 0;
   color: var(--ink);
-  font-size: 15px;
+  font-size: 16px;
+}
+
+.analytics-group-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+
+.analytics-group-heading > p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.analytics-charts .analytics-panel {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 6px;
+}
+
+.analytics-charts .panel-heading h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 14px;
   font-weight: 700;
 }
 
-.analytics-panel p,
+.analytics-charts .panel-heading p {
+  color: var(--ink-secondary);
+  line-height: 1.42;
+}
+
+:is(.analytics-panel, .forecast-charts, .predictions-panel) .panel-heading {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+}
+
+.analytics-panel > p,
 .analytics-status,
 .analytics-empty {
-  margin: 6px 0;
+  margin: 4px 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 12px;
+}
+
+.analytics-plot-frame {
+  position: relative;
+  min-width: 0;
 }
 
 .analytics-plot {
   display: block;
   width: 100%;
-  margin-top: 12px;
+  max-height: 188px;
 }
 
 .analytics-plot text {
   fill: var(--ink-secondary);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .analytics-gridline {
   stroke: var(--border);
   stroke-dasharray: 4 5;
+}
+
+.analytics-baseline {
+  stroke: var(--slate-border);
 }
 
 .analytics-series-line {
@@ -3079,33 +3125,149 @@ td strong {
   fill-opacity: 0.75;
 }
 
+.analytics-series-mark[data-active="true"] {
+  fill: var(--emerald-dark);
+  fill-opacity: 1;
+}
+
+.analytics-plot-hit-area {
+  fill: transparent;
+  cursor: crosshair;
+}
+
+.analytics-plot-highlight {
+  pointer-events: none;
+}
+
+.analytics-plot-highlight line {
+  stroke: var(--emerald-dark);
+  stroke-dasharray: 3 4;
+}
+
+.analytics-plot-highlight circle {
+  fill: var(--emerald-dark);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+
+.analytics-plot-tooltip {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  gap: 2px;
+  width: max-content;
+  max-width: 180px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.35;
+  pointer-events: none;
+  transform: translate(-50%, calc(-100% - 9px));
+}
+
+.analytics-plot-tooltip[data-below="true"] {
+  transform: translate(-50%, 9px);
+}
+
+.analytics-plot-tooltip > span {
+  color: #cbd5e1;
+}
+
 .analytics-matrix {
   width: 100%;
-  margin-top: 16px;
   border-collapse: collapse;
   font-size: 12px;
 }
 
 .analytics-matrix th,
 .analytics-matrix td {
-  padding: 8px;
+  padding: 5px 6px;
   border-bottom: 1px solid var(--border);
   text-align: center;
+  white-space: normal;
 }
 
 .analytics-matrix th[scope="row"] {
   text-align: left;
 }
 
-.schedule-forecast {
-  margin-bottom: 16px;
+.analytics-matrix :is([data-correlation="positive"], [data-correlation="negative"]) {
+  font-weight: 700;
+}
+
+.analytics-group :is(td, li)[data-correlation="positive"] {
+  background: #eaf7ef;
+  color: var(--emerald-dark);
+}
+
+.analytics-group :is(td, li)[data-correlation="negative"] {
+  background: #fff4e6;
+  color: var(--amber-ink);
+}
+
+.analytics-matrix td:is(:hover, :focus-visible) {
+  outline: 2px solid var(--emerald-dark);
+  outline-offset: -2px;
+}
+
+.analytics-correlation-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 7px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--ink-secondary);
+  font-size: 11px;
+}
+
+.analytics-correlation-key > li {
+  padding: 2px 5px;
+  background: #f1f5f9;
+}
+
+.forecast-summary,
+.forecast-charts {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  gap: 12px 16px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+:is(.forecast-summary, .forecast-charts) > :first-child:not(:only-child) {
+  padding-inline-end: 16px;
+  border-inline-end: 1px solid var(--border);
+}
+
+.forecast-summary > :only-child,
+.forecast-metrics > :only-child {
+  grid-column: 1 / -1;
+}
+
+.forecast-metrics {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.forecast-scope-toggle {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 2px 0;
+  cursor: pointer;
+}
+
+.forecast-scope-toggle input {
+  accent-color: var(--emerald);
 }
 
 .schedule-forecast-summary {
   display: flex;
   flex-wrap: wrap;
-  gap: 14px 30px;
-  margin: 12px 0;
+  gap: 7px 22px;
+  margin: 6px 0;
 }
 
 .schedule-forecast-summary dt {
@@ -3114,14 +3276,47 @@ td strong {
 }
 
 .schedule-forecast-summary dd {
-  margin: 3px 0;
+  margin: 1px 0;
   color: var(--ink);
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 700;
 }
 
-.schedule-forecast .analytics-controls {
-  margin-top: 12px;
+.predictions-panel :is(th, td) {
+  padding-block: 7px;
+}
+
+@media (max-width: 950px) {
+  .forecast-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .forecast-metrics > :nth-child(-n + 4) {
+    border-bottom: 1px solid #d1e9de;
+  }
+
+  .forecast-metrics > :nth-child(even) {
+    border-inline-end: 0;
+  }
+
+  .forecast-metrics > :last-child {
+    grid-column: 1 / -1;
+    border-bottom: 0;
+  }
+}
+
+@media (max-width: 720px) {
+  .forecast-summary,
+  .forecast-charts {
+    grid-template-columns: 1fr;
+  }
+
+  :is(.forecast-summary, .forecast-charts) > :first-child:not(:only-child) {
+    padding-inline-end: 0;
+    padding-bottom: 8px;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--border);
+  }
 }
 .api-error {
   padding: 12px 16px;
@@ -3249,6 +3444,63 @@ td strong {
   margin: 0;
 }
 
+.overview-ingestion-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 9px;
+  border: 1px solid #a7e3ca;
+  border-radius: 4px;
+  color: var(--emerald-dark);
+  background: #edf9f3;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.overview-ingestion-state > span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.overview-ingestion-state[data-state="running"] {
+  border-color: #b9d6f6;
+  color: #174e93;
+  background: #eff6ff;
+}
+
+.overview-flight-change {
+  display: inline-block;
+  margin-inline-start: 6px;
+  color: var(--emerald-dark);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.overview-poll-table tr[data-batch-action="updated"] > td {
+  --batch-row-background: #edf9f3;
+  background-color: var(--batch-row-background);
+}
+
+.overview-scheduled-time,
+.overview-estimated-time {
+  display: block;
+  white-space: nowrap;
+}
+
+.overview-estimated-time {
+  margin-top: 2px;
+  color: var(--ink-secondary);
+  font-size: 11px;
+}
+
+.overview-estimated-time[data-changed="true"] {
+  color: var(--emerald-dark);
+  font-weight: 700;
+}
+
 .overview-poll-table :is(th, td) {
   padding-block: 7px;
 }
@@ -3318,40 +3570,40 @@ td strong {
     border-radius: 0;
   }
 
-  :is([data-view="overview"], [data-view="flights"]) .filter-bar {
+  :is([data-view="overview"], [data-view="flights"], [data-view="forecast"]) .filter-bar {
     flex-wrap: wrap;
   }
 
-  :is([data-view="overview"], [data-view="flights"]) .filters {
+  :is([data-view="overview"], [data-view="flights"], [data-view="forecast"]) .filters {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     flex-basis: 100%;
   }
 
-  :is([data-view="overview"], [data-view="flights"]) .custom-select-trigger {
+  :is([data-view="overview"], [data-view="flights"], [data-view="forecast"]) .custom-select-trigger {
     width: 100%;
     padding-inline: 7px;
   }
 
-  :is([data-view="overview"], [data-view="flights"]) .custom-select-label {
+  :is([data-view="overview"], [data-view="flights"], [data-view="forecast"]) .custom-select-label {
     text-align: start;
     line-height: 1.2;
     white-space: normal;
   }
 
-  :is([data-view="overview"], [data-view="flights"]) .custom-select-menu {
+  :is([data-view="overview"], [data-view="flights"], [data-view="forecast"]) .custom-select-menu {
     max-width: min(240px, calc(100vw - 48px));
   }
 
-  :is([data-view="overview"], [data-view="flights"]) .custom-select:nth-child(even) .custom-select-menu {
+  :is([data-view="overview"], [data-view="flights"], [data-view="forecast"]) .custom-select:nth-child(even) .custom-select-menu {
     inset-inline: auto 0;
   }
 
-  :is([data-view="overview"], [data-view="flights"]) .filter-bar-right {
+  :is([data-view="overview"], [data-view="flights"], [data-view="forecast"]) .filter-bar-right {
     margin-inline-start: auto;
   }
 
-  :is([data-view="overview"], [data-view="flights"]) .filter-search {
+  :is([data-view="overview"], [data-view="flights"], [data-view="forecast"]) .filter-search {
     grid-column: 1 / -1;
     min-width: 0;
     max-width: none;
@@ -3359,6 +3611,32 @@ td strong {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .analytics-line-reveal {
+    transform-box: fill-box;
+    transform-origin: left center;
+    animation: chart-expand 680ms ease-out both;
+  }
+
+  .analytics-marks[data-mode="bar"] .analytics-series-mark {
+    transform-box: fill-box;
+    transform-origin: center bottom;
+    animation: chart-rise 520ms ease-out both;
+  }
+
+  .analytics-marks[data-mode="scatter"] {
+    animation: data-appear 560ms ease-out both;
+  }
+
+  .overview-ingestion-state[data-state="running"] > span {
+    animation: ingestion-activity 900ms ease-in-out infinite alternate;
+  }
+
+  .overview-ingestion-state[data-state="complete"][data-fresh="true"],
+  .overview-poll-grid[data-fresh="true"] .overview-poll-table:first-child tbody td,
+  .overview-poll-grid[data-fresh="true"] tr:is([data-batch-action="updated"], [data-batch-action="inserted"]) > td {
+    animation: ingestion-arrival 1.6s ease-out;
+  }
+
   .metric-value,
   .hourly-profile-detail strong,
   .donut strong,
@@ -3371,10 +3649,14 @@ td strong {
     animation: data-appear 420ms ease-out both;
   }
 
-  .hourly-slot-bar,
-  .airport-bar-track > div {
+  .hourly-slot-bar {
     transform-origin: center bottom;
     animation: chart-rise 560ms cubic-bezier(0.2, 0.75, 0.25, 1) 60ms both;
+  }
+
+  .airport-bar-track > div {
+    transform-origin: left center;
+    animation: chart-expand 460ms ease-out both;
   }
 
   .hourly-profile-rate {
@@ -3386,6 +3668,14 @@ td strong {
   }
 }
 
+@keyframes ingestion-activity {
+  to { opacity: 0.45; scale: 0.75; }
+}
+
+@keyframes ingestion-arrival {
+  from { background-color: #b9efd6; }
+}
+
 @keyframes data-appear {
   from { opacity: 0; translate: 0 5px; }
   to { opacity: 1; translate: 0 0; }
@@ -3393,6 +3683,11 @@ td strong {
 
 @keyframes chart-rise {
   from { scale: 1 0; }
+  to { scale: 1 1; }
+}
+
+@keyframes chart-expand {
+  from { scale: 0 1; }
   to { scale: 1 1; }
 }
 

@@ -10,6 +10,7 @@ interface TopHeaderProps {
   busy: boolean;
   onTriggerClustering: () => void;
   onExportCsv: () => void;
+  onIngestionActivityChange?: (running: boolean) => void;
   runLabel?: string;
   showRun?: boolean;
   showUsFlag?: boolean;
@@ -22,6 +23,7 @@ export function TopHeader({
   busy,
   onTriggerClustering,
   onExportCsv,
+  onIngestionActivityChange,
   runLabel = "Chạy K-Means",
   showRun = true,
   showUsFlag = false,
@@ -69,7 +71,11 @@ export function TopHeader({
             <Icon name="download" size={15} />
             Xuất CSV
           </button>
-          <IngestionCountdown key={apiMode === "ingestion" ? "direct" : "gateway"} direct={apiMode === "ingestion"} />
+          <IngestionCountdown
+            key={apiMode === "ingestion" ? "direct" : "gateway"}
+            direct={apiMode === "ingestion"}
+            onActivityChange={onIngestionActivityChange}
+          />
         </div>
       </div>
     </header>

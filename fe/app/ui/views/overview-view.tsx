@@ -2,7 +2,6 @@
 
 import { HourlyFlightStat, flightDateRange, number } from "../flight-types";
 import { Metric } from "../components/metric-card";
-import { IngestionOverview } from "../components/ingestion-overview";
 import { TrendChart } from "../components/trend-chart";
 
 interface OverviewViewProps {
@@ -124,8 +123,6 @@ export function OverviewView({
           </div>
         </section>
       </div>
-
-      <IngestionOverview />
     </>
   );
 }

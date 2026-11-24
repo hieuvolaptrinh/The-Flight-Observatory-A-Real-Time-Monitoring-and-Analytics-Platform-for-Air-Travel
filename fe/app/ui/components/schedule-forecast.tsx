@@ -58,9 +58,20 @@ export function ScheduleForecast() {
   }, [request]);
 
   return (
-    <section className="analytics-panel schedule-forecast" aria-label="Dự báo lưu lượng ngày kế tiếp">
-      <h2>{forecast?.snapshot_only ? "Dự báo lưu lượng đã lưu" : "Dự báo lưu lượng ngày mai"}</h2>
-      {scope && <p>Chuyến khởi hành từ {scope.airports.join(", ")} trong phạm vi lịch bay đã thu thập. Múi giờ {scope.timezone}.</p>}
+    <section className="panel analytics-panel schedule-forecast" aria-label="Dự báo lưu lượng ngày kế tiếp">
+      <div className="panel-heading">
+        <div>
+          <h2>{forecast?.snapshot_only ? "Dự báo lưu lượng đã lưu" : "Dự báo lưu lượng ngày mai"}</h2>
+          {scope && <p>Sân bay khởi hành {scope.airports.join(", ")} · Múi giờ {scope.timezone}</p>}
+        </div>
+        <div className="analytics-controls">
+          <button type="button" disabled={pending} onClick={() => setRequest({ method: "GET" })}>Tải lại</button>
+          {!forecast?.snapshot_only && <button type="button" className="analytics-primary-action"
+            disabled={pending || forecast?.ready === true || needsHistory} onClick={() => setRequest({ method: "POST" })}>
+            Tạo dự báo
+          </button>}
+        </div>
+      </div>
       {forecast?.ready && forecast.payload.provisional && (
         <p><strong>Dự báo sơ bộ</strong> · Dựa trên {forecast.payload.observed_days} ngày có dữ liệu.</p>
       )}
@@ -86,13 +97,6 @@ export function ScheduleForecast() {
           {!forecast.snapshot_only && needsHistory && ` Đã có ${forecast.observed_days}/${forecast.required_days} ngày dữ liệu cần thiết.`}
         </p>
       )}
-      <div className="analytics-controls">
-        <button type="button" disabled={pending} onClick={() => setRequest({ method: "GET" })}>Tải lại</button>
-        {!forecast?.snapshot_only && <button type="button" disabled={pending || forecast?.ready === true || needsHistory}
-          onClick={() => setRequest({ method: "POST" })}>
-          Tạo dự báo
-        </button>}
-      </div>
     </section>
   );
 }

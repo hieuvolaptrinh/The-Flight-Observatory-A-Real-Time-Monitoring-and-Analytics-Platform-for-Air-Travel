@@ -21,6 +21,21 @@ class SchedulerUpdate(BaseModel):
     enabled: StrictBool
 
 
+def schedule_estimates(flight, previous):
+    estimates = {field: flight.get(field) for field in ("dep_estimated", "arr_estimated")}
+    return {
+        **estimates,
+        "previous_estimates": {
+            field: previous.get(field) for field, value in estimates.items()
+            if previous is not None and previous.get(field) != value
+        },
+    }
+
+
+def raw_schedule_key(flight):
+    return tuple(flight[field] for field in ("airline_iata", "flight_number", "dep_iata", "arr_iata", "dep_time"))
+
+
 def create_app(settings: Settings | None = None, pipeline: Pipeline | None = None) -> FastAPI:
     settings = settings or Settings()
 
@@ -109,21 +124,44 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
             with store.connect() as conn:
                 if active.repository.is_postgres:
                     conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                batch = conn.execute("""
+                batches = conn.execute("""
                     SELECT batch_id, fetched_at, created_at, inserted_count, updated_count FROM ingestion_batches
-                    WHERE source='airlabs' ORDER BY created_at DESC, batch_id DESC LIMIT 1
-                """).fetchone()
-                if batch is None:
+                    WHERE source='airlabs' ORDER BY created_at DESC, batch_id DESC LIMIT 2
+                """).fetchall()
+                if not batches:
                     return {"batch": None, "raw": [], "processed": []}
+                batch = batches[0]
                 rows = conn.execute(store.sql("""
                     SELECT flight_key, flight_code, origin, dest, fl_date, crs_dep_time,
-                           crs_arr_time, distance, delay_minutes, delay_status
+                           crs_arr_time, distance, delay_minutes, delay_status, batch_action
                     FROM ingested_flights WHERE fetched_at=? AND raw_response_id IS NOT NULL
                     ORDER BY origin, crs_dep_time, flight_key
                 """), (batch["fetched_at"],)).fetchall()
-            return {"batch": dict(batch),
-                    "raw": active.raw_store.schedule_poll_rows(batch["fetched_at"], batch["created_at"]),
-                    "processed": [dict(row) for row in rows]}
+            raw = active.raw_store.schedule_poll_rows(batch["fetched_at"], batch["created_at"])
+            previous = []
+            if raw and len(batches) > 1:
+                previous = active.raw_store.schedule_poll_rows(batches[1]["fetched_at"], batches[1]["created_at"])
+
+            previous_raw = {raw_schedule_key(row): row for row in previous}
+            current_processed = {row["processed_flight_key"]: row for row in raw if row["processing_status"] == "processed"}
+            previous_processed = {row["processed_flight_key"]: row for row in previous if row["processing_status"] == "processed"}
+            processed = []
+            for row in rows:
+                key = row["flight_key"]
+                current = current_processed.get(key)
+                previous_flight = previous_processed.get(key) if current is not None else None
+                flight = {**dict(row), "arr_time": current.get("arr_time") if current else None,
+                          **schedule_estimates(current or {}, previous_flight)}
+                if flight["previous_estimates"] and flight["batch_action"] != "inserted":
+                    flight["batch_action"] = "updated"
+                processed.append(flight)
+            processed.sort(key=lambda row: {"updated": 0, "inserted": 1}.get(row["batch_action"], 2))
+
+            for row in raw:
+                row.update(schedule_estimates(row, previous_raw.get(raw_schedule_key(row))))
+                row.pop("processed_flight_key")
+            raw.sort(key=lambda row: not row["previous_estimates"])
+            return {"batch": dict(batch), "raw": raw, "processed": processed}
 
         return await asyncio.to_thread(read)
 

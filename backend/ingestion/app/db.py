@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS ingested_flights (
     fetched_at TEXT NOT NULL,
     ingested_at TEXT NOT NULL,
     raw_response_id TEXT,
-    raw_row_index INTEGER
+    raw_row_index INTEGER,
+    batch_action TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_flights_origin ON ingested_flights(origin);
@@ -77,40 +78,28 @@ INGESTED_FLIGHT_COLS = (
     "fetched_at", "ingested_at", "raw_response_id", "raw_row_index",
 )
 
-PG_INSERT_INGESTED_FLIGHT_SQL = """
-INSERT INTO ingested_flights (
-    flight_key, fl_date, day_of_week, op_unique_carrier, carrier_name,
-    tail_num, op_carrier_fl_num, flight_code, origin_airport_id, origin,
-    dest_airport_id, dest, route, crs_dep_time, crs_arr_time, dep_hour,
-    crs_elapsed_time, distance, delay_minutes, delay_status, is_delayed,
-    fetched_at, ingested_at, raw_response_id, raw_row_index
-) VALUES (
-    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-    %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-    %s, %s, %s, %s, %s
-)
-ON CONFLICT (flight_key) DO UPDATE SET
-    crs_arr_time=EXCLUDED.crs_arr_time, crs_elapsed_time=EXCLUDED.crs_elapsed_time,
-    distance=EXCLUDED.distance, delay_minutes=EXCLUDED.delay_minutes,
-    delay_status=EXCLUDED.delay_status, is_delayed=EXCLUDED.is_delayed,
-    tail_num=COALESCE(EXCLUDED.tail_num, ingested_flights.tail_num),
-    fetched_at=EXCLUDED.fetched_at, ingested_at=EXCLUDED.ingested_at,
-    raw_response_id=EXCLUDED.raw_response_id, raw_row_index=EXCLUDED.raw_row_index
-"""
-
 SQLITE_INSERT_INGESTED_FLIGHT_SQL = """
 INSERT INTO ingested_flights (
     flight_key, fl_date, day_of_week, op_unique_carrier, carrier_name,
     tail_num, op_carrier_fl_num, flight_code, origin_airport_id, origin,
     dest_airport_id, dest, route, crs_dep_time, crs_arr_time, dep_hour,
     crs_elapsed_time, distance, delay_minutes, delay_status, is_delayed,
-    fetched_at, ingested_at, raw_response_id, raw_row_index
+    fetched_at, ingested_at, raw_response_id, raw_row_index, batch_action
 ) VALUES (
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
     ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-    ?, ?, ?, ?, ?
+    ?, ?, ?, ?, ?, 'inserted'
 )
 ON CONFLICT (flight_key) DO UPDATE SET
+    batch_action=CASE WHEN
+        ingested_flights.crs_arr_time IS DISTINCT FROM excluded.crs_arr_time OR
+        ingested_flights.crs_elapsed_time IS DISTINCT FROM excluded.crs_elapsed_time OR
+        ingested_flights.distance IS DISTINCT FROM excluded.distance OR
+        ingested_flights.delay_minutes IS DISTINCT FROM excluded.delay_minutes OR
+        ingested_flights.delay_status IS DISTINCT FROM excluded.delay_status OR
+        ingested_flights.is_delayed IS DISTINCT FROM excluded.is_delayed OR
+        ingested_flights.tail_num IS DISTINCT FROM COALESCE(excluded.tail_num, ingested_flights.tail_num)
+        THEN 'updated' ELSE 'unchanged' END,
     crs_arr_time=excluded.crs_arr_time, crs_elapsed_time=excluded.crs_elapsed_time,
     distance=excluded.distance, delay_minutes=excluded.delay_minutes,
     delay_status=excluded.delay_status, is_delayed=excluded.is_delayed,
@@ -118,6 +107,7 @@ ON CONFLICT (flight_key) DO UPDATE SET
     fetched_at=excluded.fetched_at, ingested_at=excluded.ingested_at,
     raw_response_id=excluded.raw_response_id, raw_row_index=excluded.raw_row_index
 """
+PG_INSERT_INGESTED_FLIGHT_SQL = SQLITE_INSERT_INGESTED_FLIGHT_SQL.replace("?", "%s")
 
 STATS_SELECT = """
 SELECT

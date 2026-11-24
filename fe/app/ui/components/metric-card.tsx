@@ -18,7 +18,7 @@ export function Metric({
   decimals?: number;
   unit?: string;
   icon: IconName;
-  note: string;
+  note?: string;
   color?: "teal" | "coral" | "blue" | "purple";
 }) {
   const counter = useRef<HTMLSpanElement>(null);
@@ -58,7 +58,7 @@ export function Metric({
           <span key={formatted} ref={counter} className="metric-counter" aria-hidden="true">{formatted}</span>
           {unit && <span className="metric-unit">{unit}</span>}
         </div>
-        <div className="metric-note">{note}</div>
+        {note && <div className="metric-note">{note}</div>}
       </div>
       <span className={`metric-icon ${color}`}>
         <Icon name={icon} size={20} />

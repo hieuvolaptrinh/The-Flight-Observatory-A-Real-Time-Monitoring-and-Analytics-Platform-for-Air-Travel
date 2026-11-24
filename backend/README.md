@@ -26,7 +26,7 @@ Backend tự lên lịch ingestion mỗi 300 giây theo mặc định. Hai lư�
 
 Dùng nút **Bật nạp tự động** hoặc **Tắt nạp tự động** trên thanh đầu trang để điều khiển lịch ingestion. Lượt đang chạy sẽ hoàn tất khi tắt lịch. Khi bật lại, lượt kế tiếp vẫn tuân theo khoảng cách tối thiểu giữa hai lượt. Lựa chọn được lưu trong DB và dùng lại sau khi khởi động service. `INGESTION_SCHEDULER_ENABLED` đặt mặc định khi DB chưa có lựa chọn.
 
-Mỗi trang schedules yêu cầu tối đa 50 dòng. Tăng `AIRLABS_MAX_PAGES` trong `.env` (ví dụ `2`) để lấy thêm trang khi nguồn còn dữ liệu. Mỗi trang và mỗi lượt tra sân bay chưa có cache tính riêng vào ngân sách AirLabs. Nếu chạm giới hạn phân trang, `/providers` ghi coverage partial. `AIRLABS_AIRPORTS=JFK` lấy chuyến khởi hành từ JFK, gồm cả tuyến quốc tế.
+Mỗi trang schedules yêu cầu tối đa 50 dòng. Đặt `AIRLABS_MAX_PAGES=0` trong `.env` để đi đến trang cuối của mỗi sân bay đã cấu hình. Dùng giá trị từ `1` đến `20` để giới hạn số trang mỗi sân bay trong một lượt. Mỗi trang và mỗi lượt tra sân bay chưa có cache tính riêng vào ngân sách AirLabs. Nếu chạm giới hạn phân trang hoặc nguồn ngừng trả trang mới, `/providers` ghi coverage partial. `AIRLABS_AIRPORTS=JFK` lấy chuyến khởi hành từ JFK, gồm cả tuyến quốc tế.
 
 ## 2. Chạy Docker
 
