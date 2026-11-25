@@ -128,18 +128,18 @@ def test_raw_processed_comparison_and_weather_endpoints(tmp_path):
     rejected = next(row for row in rows if row["processing_status"] == "rejected")
     configured = pipeline.settings.model_copy(update={"scheduler_enabled": False})
     with TestClient(create_app(configured, pipeline)) as client:
-        result = client.get(f"/raw/{valid['RAW_ID']}/comparison").json()
+        result = client.get(f"/raw/{valid['RAW_ID']}/comparison").json()["data"]
         assert result["raw"]["raw"] == SCHEDULE
         assert result["processed"]["crs_dep_time"] == "10:00"
         assert result["matches_current_source"] is True
-        assert client.get(f"/raw/{rejected['RAW_ID']}/comparison").json()["processed"] is None
+        assert client.get(f"/raw/{rejected['RAW_ID']}/comparison").json()["data"]["processed"] is None
         assert client.get("/raw/999999/comparison").status_code == 404
-        weather = client.get("/weather").json()["items"][0]
+        weather = client.get("/weather").json()["data"]["items"][0]
         assert weather["raw"]["wind_speed_ms"] == 10
         assert weather["processed"]["wind_speed_kmh"] == 36
         schedules[0]["dep_delayed"] = 20
         asyncio.run(pipeline.run())
-        latest = client.get(f"/raw/{valid['RAW_ID']}/comparison").json()
+        latest = client.get(f"/raw/{valid['RAW_ID']}/comparison").json()["data"]
         assert latest["matches_current_source"] is False
         assert latest["processed"]["delay_minutes"] == 20
 

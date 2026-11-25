@@ -85,13 +85,23 @@ print(sys.argv[2] + ': ' + str(count) + ' documented operations')
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.json()["servers"], [{"url": f"/api/{service}"}])
             # Execute keeps the method, query and body and returns upstream errors as-is.
-            upstream.request.return_value = httpx.Response(409, json={"detail": "busy"})
+            error = {"code": 409, "message": "Conflict", "data": None,
+                     "errors": [{"code": "CONFLICT", "field": None, "message": "busy"}]}
+            upstream.request.return_value = httpx.Response(409, json=error)
             response = client.post("/api/analytics/run?test=1", json={"date_from": "2026-01-01"})
             self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json(), error)
             arguments = upstream.request.call_args.kwargs
             self.assertEqual(arguments["method"], "POST")
             self.assertTrue(arguments["url"].endswith("/run?test=1"))
             self.assertIn(b"date_from", arguments["content"])
+            for exception, status in ((httpx.ConnectError("unavailable"), 502),
+                                      (httpx.ReadTimeout("timeout"), 504)):
+                upstream.request.side_effect = exception
+                response = client.get("/api/analytics/health")
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(response.json()["code"], status)
+                self.assertIsNone(response.json()["data"])
         self.assertEqual(client.get("/api/unknown/openapi.json").status_code, 404)
 
 

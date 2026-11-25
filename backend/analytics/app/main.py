@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app.api_response import configure_api
 from app.config import Settings
 from app.forecast import forecast, schedule_forecasts
 from app.jobs import JobAlreadyRunning, JobRunner
@@ -77,6 +78,7 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
         root_path=settings.root_path,
         lifespan=lifespan,
     )
+    configure_api(app)
 
     @app.get("/health", tags=["operations"], summary='Kiểm tra service phân tích')
     async def health():

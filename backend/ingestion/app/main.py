@@ -8,6 +8,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, StrictBool
 
+from app.api_response import configure_api
 from app.config import Settings
 from app.jobs import JobAlreadyRunning, JobRunner
 from app.pipeline import Pipeline
@@ -62,6 +63,7 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
         root_path=settings.root_path,
         lifespan=lifespan,
     )
+    configure_api(app)
 
     app.add_middleware(
         CORSMiddleware,
@@ -345,7 +347,7 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
         except JobAlreadyRunning as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"Pipeline failed: {exc}") from exc
+            raise HTTPException(status_code=500, detail="Pipeline failed; see service logs.") from exc
 
     @app.get("/jobs/latest", response_model=Job | None, tags=["operations"], summary='Xem job gần nhất')
     async def latest_job():

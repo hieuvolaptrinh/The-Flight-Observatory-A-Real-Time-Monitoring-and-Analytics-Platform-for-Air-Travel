@@ -72,7 +72,7 @@ async def forecast(pipeline, *, generate=False):
     async with await pipeline.connect() as db:
         if settings.forecast_snapshot_only:
             if generate:
-                raise HTTPException(409, "Chế độ demo chỉ đọc dự báo đã lưu.")
+                raise HTTPException(409, "Demo mode only reads saved forecasts.")
             cached = await (await db.execute("""
                 SELECT forecast_date, computed_at, model, payload
                 FROM analytics.forecasts
@@ -108,7 +108,7 @@ async def forecast(pipeline, *, generate=False):
                 "observed_days": available_days, "required_days": minimum_days,
             }
         if available_days < minimum_days:
-            raise HTTPException(409, f"Cần ít nhất {minimum_days} ngày đã qua có dữ liệu trong 28 ngày gần nhất. Hiện có {available_days} ngày.")
+            raise HTTPException(409, f"At least {minimum_days} observed past days are required within the last 28 days; {available_days} are available.")
         estimate = await ask_gemini(settings, history, target, airports)
         threshold = median(row["flight_count"] for row in history)
         payload = estimate.model_dump() | {

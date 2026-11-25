@@ -44,7 +44,7 @@ class JobRunner:
                 job.status = "completed"
             except NotImplementedError as exc:
                 job.status = "not_implemented"
-                job.error = str(exc)
+                job.error = "Pipeline is not implemented."
                 raise
             except Exception:
                 job.status = "failed"

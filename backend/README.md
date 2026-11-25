@@ -49,7 +49,37 @@ docker compose logs -f --tail 100 ingestion
 
 Trong Docker, gateway Nginx nhận request web và API. Các trang và tài nguyên Next.js đi tới `frontend:3000`. Các route `/api/{service}/...` đi thẳng tới từng service trên mạng Docker. Cổng `2002` vẫn dùng được để kiểm tra API và Swagger.
 
-### Swagger tổng và cách thử API
+### Hợp đồng response JSON
+
+Các API JSON của cả bốn service và gateway dùng cùng envelope:
+
+```json
+{
+  "code": 200,
+  "message": "Request completed successfully",
+  "data": { "ready": false, "output": { "items": [], "metadata": {} } },
+  "errors": null
+}
+```
+
+`code` luôn khớp HTTP status. Payload nghiệp vụ trước đây nằm nguyên trong `data`, gồm cả phân trang và metadata; không đổi schema DB hoặc artifact model. Khi lỗi, `data=null`, `errors` là danh sách `{code, field, message}` và thông báo dùng tiếng Anh. Ví dụ HTTP 422:
+
+```json
+{
+  "code": 422,
+  "message": "Validation failed",
+  "data": null,
+  "errors": [{ "code": "INVALID_VALUE", "field": "query.limit", "message": "Input should be greater than or equal to 1" }]
+}
+```
+
+HTTP 500 chỉ trả thông báo an toàn; chi tiết exception ghi trong log. `ready=false` có thể là HTTP 200 khi chưa có model/dữ liệu. `/jobs/latest` chưa có job trả `data=null`. HTML Swagger, `/openapi.json`, assets và các response HEAD/OPTIONS/204 không bọc envelope. Gateway chuyển nguyên envelope từ service; lỗi API do gateway/Nginx tạo cũng dùng bốn trường trên.
+
+Đây là thay đổi không tương thích định dạng cũ: deploy BE/FE cùng một bản phát hành và tải lại tab FE đang mở. FE `apiRequest<T>` trả `data` kiểu T; lỗi giữ status và danh sách field trong `ApiError`. Sau deploy cần cài lại Nginx host và reload theo [hướng dẫn HTTPS](../nginx/README.md); chỉ deploy container chưa cập nhật lỗi 403/502/504 do host tạo.
+
+Kiểm tra hợp đồng không cần DB: `python -m unittest discover -s backend/gateway/tests -v`. Kiểm tra client FE: từ `fe`, chạy `node --test tests/api-client.test.mjs`, `npm run lint` và `npm run build`. Các test tích hợp PostgreSQL cần database test riêng, không dùng database production.
+
+### Sử dụng Swagger
 
 Trên EC2: https://api.plane-delay.vndtech.vn/docs. Chọn service trong dropdown, lọc endpoint rồi **Try it out → Execute**. Mỗi API có tên và mô tả tiếng Việt: dữ liệu đọc/ghi, điều kiện cần thiết và tác động khi chạy. Schema để import Postman nằm tại `/api/{service}/openapi.json`; các trang `/api/{service}/docs` riêng vẫn hoạt động.
 

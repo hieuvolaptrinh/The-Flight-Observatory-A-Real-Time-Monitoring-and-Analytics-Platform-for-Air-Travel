@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { API_BASE } from "../flight-types";
+import { requestApiUrl } from "../api-client";
 
 type IngestionHealth = {
   scheduler_enabled: boolean;
@@ -53,9 +54,7 @@ export function IngestionCountdown({ direct, onActivityChange }: {
 
     async function request(path: string, options?: RequestInit): Promise<IngestionHealth> {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
-      const response = await fetch(base + path, { ...options, cache: "no-store", signal });
-      if (!response.ok) throw new Error("Request failed");
-      return response.json();
+      return requestApiUrl<IngestionHealth>(base + path, { ...options, signal });
     }
 
     async function sync() {
@@ -104,8 +103,8 @@ export function IngestionCountdown({ direct, onActivityChange }: {
           body: JSON.stringify({ enabled }),
         });
         if (!controller.signal.aborted) showStatus(next);
-      } catch {
-        if (!controller.signal.aborted) setError("Không đổi được lịch nạp.");
+      } catch (error) {
+        if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Unable to update the schedule.");
       } finally {
         if (!controller.signal.aborted) {
           setUpdating(false);

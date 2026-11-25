@@ -13,6 +13,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from starlette.exceptions import HTTPException
 import httpx
 
 UPSTREAMS = {
@@ -23,6 +24,30 @@ UPSTREAMS = {
 }
 
 app = FastAPI(title="Flight Observatory API Gateway", version="1.0.0", docs_url=None)
+
+
+def envelope(status, message, data=None):
+    return JSONResponse(status_code=status, content={
+        "code": status, "message": message, "data": data,
+        "errors": None if status < 400 else [{"code": {
+            404: "NOT_FOUND", 405: "METHOD_NOT_ALLOWED", 500: "INTERNAL_ERROR",
+            502: "BAD_GATEWAY", 504: "GATEWAY_TIMEOUT",
+        }.get(status, "REQUEST_FAILED"), "field": None, "message": message}],
+    })
+
+
+@app.exception_handler(HTTPException)
+async def http_error(request, exc):
+    response = envelope(exc.status_code, str(exc.detail))
+    response.headers.update(exc.headers or {})
+    return response
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(request, exc):
+    import logging
+    logging.getLogger(__name__).error("Gateway failed", exc_info=(type(exc), exc, exc.__traceback__))
+    return envelope(500, "An unexpected error occurred")
 
 
 @app.get("/docs", include_in_schema=False)
@@ -40,13 +65,13 @@ app.add_middleware(
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "gateway", "upstreams": UPSTREAMS}
+    return envelope(200, "Request completed successfully", {"status": "ok", "service": "gateway", "upstreams": UPSTREAMS})
 
 
 @app.get("/")
 @app.get("/api")
 async def root():
-    return {
+    return envelope(200, "Request completed successfully", {
         "service": "gateway",
         "docs_url": "/docs",
         "docs": [
@@ -55,18 +80,14 @@ async def root():
             "/api/clustering/docs",
             "/api/prediction/docs",
         ],
-    }
+    })
 
 
 @app.api_route("/api/{service}/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
 async def proxy_service(service: str, path: str, request: Request):
     upstream_base = UPSTREAMS.get(service)
     if not upstream_base:
-        return Response(
-            content='{"detail":"Route not found"}',
-            status_code=404,
-            media_type="application/json",
-        )
+        return envelope(404, "Route not found")
 
     query_string = request.url.query
     target_url = f"{upstream_base.rstrip('/')}/{path}"
@@ -98,5 +119,7 @@ async def proxy_service(service: str, path: str, request: Request):
             status_code=resp.status_code,
             media_type=resp.headers.get("content-type", "application/json"),
         )
+    except httpx.TimeoutException:
+        return envelope(504, "Upstream service timed out")
     except httpx.RequestError:
-        return JSONResponse(status_code=502, content={"detail": f"Service '{service}' is unavailable. Check that it is running."})
+        return envelope(502, "Upstream service is unavailable")

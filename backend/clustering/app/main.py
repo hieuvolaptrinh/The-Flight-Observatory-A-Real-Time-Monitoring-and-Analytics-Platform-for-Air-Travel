@@ -6,6 +6,7 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api_response import configure_api
 from app.config import Settings
 from app.jobs import JobAlreadyRunning, JobRunner
 from app.pipeline import Pipeline
@@ -44,6 +45,7 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
         root_path=settings.root_path,
         lifespan=lifespan,
     )
+    configure_api(app)
 
     app.add_middleware(
         CORSMiddleware,
@@ -144,7 +146,7 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
                 detail=app.state.runner.latest.model_dump(mode="json"),
             ) from exc
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"Pipeline failed: {exc}") from exc
+            raise HTTPException(status_code=500, detail="Pipeline failed; see service logs.") from exc
 
     return app
 

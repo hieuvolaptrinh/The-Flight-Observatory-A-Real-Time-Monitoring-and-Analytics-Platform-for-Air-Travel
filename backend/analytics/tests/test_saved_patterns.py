@@ -50,7 +50,7 @@ def client(database):
 def publish(client):
     response = client.post("/run")
     assert response.status_code == 200, response.text
-    assert response.json()["status"] == "completed"
+    assert response.json()["data"]["status"] == "completed"
 
 
 def test_demo_only_reads_latest_saved_forecast(database):
@@ -64,7 +64,7 @@ def test_demo_only_reads_latest_saved_forecast(database):
     settings = Settings(database_url=database, scheduler_enabled=False, forecast_snapshot_only=True)
     loop_options = {"loop_factory": asyncio.SelectorEventLoop} if os.name == "nt" else {}
     with TestClient(create_app(settings), backend_options=loop_options) as client:
-        result = client.get("/forecast").json()
+        result = client.get("/forecast").json()["data"]
         assert result["ready"] and result["snapshot_only"]
         assert result["forecast_date"] == "2025-02-01"
         assert result["payload"]["predicted_flight_count"] == 17
@@ -77,65 +77,65 @@ def test_api_returns_exact_persisted_patterns(client, database):
         snapshot = db.execute("SELECT * FROM analytics.schedule_snapshots").fetchone()
     payload = snapshot["payload"]
     assert payload["version"] == 2
-    assert client.get("/correlation").json()["matrix"] == payload["correlation"]["matrix"]
-    assert client.get("/scatter?limit=500").json()["items"] == [dict(row, period_start=row["date"]) for row in payload["scatter"]]
+    assert client.get("/correlation").json()["data"]["matrix"] == payload["correlation"]["matrix"]
+    assert client.get("/scatter?limit=500").json()["data"]["items"] == [dict(row, period_start=row["date"]) for row in payload["scatter"]]
     for grain in ("day","week","month"):
         for endpoint, key in (("line","series"),("histogram","histogram")):
-            assert client.get(f"/{endpoint}?grain={grain}&limit=500").json()["items"] == [r for r in payload[key] if r["grain"] == grain]
+            assert client.get(f"/{endpoint}?grain={grain}&limit=500").json()["data"]["items"] == [r for r in payload[key] if r["grain"] == grain]
     for endpoint in ("trend","seasonality"):
         for grain in ("week","month"):
-            assert client.get(f"/{endpoint}?grain={grain}&limit=500").json()["items"] == payload[endpoint][grain]["items"]
-    assert client.get("/seasonality").json()["ready"] is True
+            assert client.get(f"/{endpoint}?grain={grain}&limit=500").json()["data"]["items"] == payload[endpoint][grain]["items"]
+    assert client.get("/seasonality").json()["data"]["ready"] is True
 
 
 def test_gets_do_not_recompute_from_changed_source(client, database):
     publish(client)
     paths = ["/summary","/line?limit=500","/histogram?limit=500","/scatter?limit=500","/trend","/seasonality","/correlation"]
-    before = {p: client.get(p).json() for p in paths}
+    before = {p: client.get(p).json()["data"] for p in paths}
     with psycopg.connect(database) as db:
         db.execute("UPDATE flight_data.flights SET distance_miles=distance_miles+1000,scheduled_elapsed_min=10")
-    assert {p: client.get(p).json() for p in paths} == before
+    assert {p: client.get(p).json()["data"] for p in paths} == before
     publish(client)
-    assert client.get("/scatter?limit=500").json() != before["/scatter?limit=500"]
+    assert client.get("/scatter?limit=500").json()["data"] != before["/scatter?limit=500"]
 
 
 def test_delete_results_then_run_restores_every_pattern(client, database):
     publish(client)
     with psycopg.connect(database) as db:
         db.execute("DELETE FROM analytics.schedule_snapshots")
-    assert client.get("/summary").json()["ready"] is False
-    assert client.get("/scatter").json()["items"] == []
-    assert client.get("/trend").json()["ready"] is False
-    assert client.get("/correlation").json()["ready"] is False
+    assert client.get("/summary").json()["data"]["ready"] is False
+    assert client.get("/scatter").json()["data"]["items"] == []
+    assert client.get("/trend").json()["data"]["ready"] is False
+    assert client.get("/correlation").json()["data"]["ready"] is False
     client.get("/line?date_from=2025-01-06&date_to=2025-02-25")
     with psycopg.connect(database) as db:
         assert db.execute("SELECT count(*) FROM analytics.schedule_snapshots").fetchone()[0] == 0
     publish(client)
-    assert client.get("/summary").json()["ready"] is True
-    assert client.get("/seasonality").json()["ready"] is True
-    assert client.get("/correlation").json()["ready"] is True
+    assert client.get("/summary").json()["data"]["ready"] is True
+    assert client.get("/seasonality").json()["data"]["ready"] is True
+    assert client.get("/correlation").json()["data"]["ready"] is True
 
 
 def test_failed_publish_preserves_previous_snapshot(client, database, monkeypatch):
     publish(client)
-    before = client.get("/scatter?limit=500").json()
+    before = client.get("/scatter?limit=500").json()["data"]
     async def fail(*args):
         raise RuntimeError("Failed derived calculation")
     monkeypatch.setattr(Pipeline, "_correlations", fail)
     response = client.post("/run")
     assert response.status_code == 500
-    assert client.get("/scatter?limit=500").json() == before
+    assert client.get("/scatter?limit=500").json()["data"] == before
 
 
 def test_filtered_run_and_validation(client, database):
     publish(client)
-    default = client.get("/summary").json()
+    default = client.get("/summary").json()["data"]
     query = "date_from=2025-01-06&date_to=2025-01-21"
-    assert client.get("/line?"+query).json()["summary"]["ready"] is False
+    assert client.get("/line?"+query).json()["data"]["summary"]["ready"] is False
     response = client.post("/run",json={"date_from":"2025-01-06","date_to":"2025-01-21"})
     assert response.status_code == 200
-    assert client.get("/line?"+query).json()["summary"]["ready"] is True
-    assert client.get("/summary").json() == default
+    assert client.get("/line?"+query).json()["data"]["summary"]["ready"] is True
+    assert client.get("/summary").json()["data"] == default
     assert client.post("/run",json={"date_from":"2025-01-06"}).status_code == 422
     assert client.post("/run",json={"date_from":"2025-01-10","date_to":"2025-01-01"}).status_code == 422
 
@@ -147,10 +147,10 @@ def test_short_history_shows_daily_trend_and_hourly_profile(client, database):
             SET flight_date = DATE '2025-01-06' + mod(flight_id, 2)::int, flight_number = flight_id::text
         """)
     publish(client)
-    trend = client.get("/trend").json()
+    trend = client.get("/trend").json()["data"]
     assert trend["ready"] and trend["grain"] == "day" and len(trend["items"]) == 2
-    assert not client.get("/trend?grain=week").json()["ready"]
-    seasonality = client.get("/seasonality").json()
+    assert not client.get("/trend?grain=week").json()["data"]["ready"]
+    seasonality = client.get("/seasonality").json()["data"]
     assert not seasonality["ready"] and not seasonality["items"]
     assert sum(row["flight_count"] for row in seasonality["hourly_profile"]) == 20
 
@@ -186,23 +186,23 @@ def test_forecast_requires_recent_live_days_and_reuses_exact_scope(database, mon
 
     loop_options = {"loop_factory": asyncio.SelectorEventLoop} if os.name == "nt" else {}
     with TestClient(create_app(settings), backend_options=loop_options) as client:
-        pending = client.get("/forecast").json()
+        pending = client.get("/forecast").json()["data"]
         assert pending["forecast_date"] == target.isoformat()
         assert pending["observed_days"] == 4
         assert client.post("/forecast").status_code == 409
         estimate.assert_not_awaited()
         demo = settings.model_copy(update={"forecast_min_observed_days": 1})
         with TestClient(create_app(demo), backend_options=loop_options) as demo_client:
-            preliminary = demo_client.post("/forecast").json()["payload"]
+            preliminary = demo_client.post("/forecast").json()["data"]["payload"]
             assert preliminary["provisional"] is True
             assert preliminary["observed_days"] == 4
-            assert demo_client.get("/classification").json()["provisional"] is True
-        assert client.get("/forecast").json()["ready"] is False
+            assert demo_client.get("/classification").json()["data"]["provisional"] is True
+        assert client.get("/forecast").json()["data"]["ready"] is False
         estimate.reset_mock()
         with psycopg.connect(database) as db:
             db.execute("INSERT INTO live_flight_details (flight_key) VALUES ('5')")
-        assert client.post("/forecast").json()["payload"]["classification"] == "high"
-        assert client.get("/classification").json()["classification"] == "high"
+        assert client.post("/forecast").json()["data"]["payload"]["classification"] == "high"
+        assert client.get("/classification").json()["data"]["classification"] == "high"
         assert client.post("/forecast").status_code == 200
         estimate.assert_awaited_once()
         _, history, _, airports = estimate.await_args.args
@@ -212,6 +212,6 @@ def test_forecast_requires_recent_live_days_and_reuses_exact_scope(database, mon
     estimate.return_value = Estimate(predicted_flight_count=0, explanation="Dữ liệu kiểm thử.")
     jfk_only = settings.model_copy(update={"forecast_airports": "JFK"})
     with TestClient(create_app(jfk_only), backend_options=loop_options) as client:
-        assert client.get("/forecast").json()["ready"] is False
-        assert client.post("/forecast").json()["payload"]["classification"] == "low"
+        assert client.get("/forecast").json()["data"]["ready"] is False
+        assert client.post("/forecast").json()["data"]["payload"]["classification"] == "low"
     assert estimate.await_count == 2

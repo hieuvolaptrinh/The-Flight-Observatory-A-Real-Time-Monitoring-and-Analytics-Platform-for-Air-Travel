@@ -17,6 +17,7 @@ Internet :80/:443 -> Nginx trên EC2 -> 127.0.0.1:3000 -> gateway Docker
   Không cần đổi biến build của frontend. Domain API dùng được độc lập với cùng prefix `/api`.
 - Giữ chính sách cũ: public chỉ GET/HEAD/OPTIONS. POST/PUT/PATCH/DELETE bị chặn trên cả hai domain.
   Các nút admin thay đổi dữ liệu trên web public sẽ nhận 403; dùng SSH tunnel ở bước 7.
+- API JSON dùng `{code, message, data, errors}`. Lỗi API do Nginx tạo (403/404/405/413/500/502/503/504) cũng trả envelope với đúng HTTP status; các trang web vẫn dùng HTML. Sau khi nâng cấp contract, cài lại site config và reload Nginx ở bước 5.
 - `nginx.conf` là **site config**, không phải file cấu hình gốc `/etc/nginx/nginx.conf`.
 - Chứng chỉ/private key chỉ nằm trên EC2, không commit vào Git.
 

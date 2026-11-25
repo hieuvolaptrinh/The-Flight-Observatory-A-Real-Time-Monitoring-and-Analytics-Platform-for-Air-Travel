@@ -6,6 +6,7 @@ from fastapi import FastAPI, HTTPException
 
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api_response import configure_api
 from app.config import Settings
 from app.jobs import JobAlreadyRunning, JobRunner
 from app.pipeline import Pipeline
@@ -44,6 +45,7 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
         root_path=settings.root_path,
         lifespan=lifespan,
     )
+    configure_api(app)
 
     app.add_middleware(
         CORSMiddleware,

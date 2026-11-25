@@ -249,12 +249,12 @@ def test_latest_poll_includes_raw_when_all_rows_are_rejected(repo):
     pipeline.providers.transport = httpx.MockTransport(handler)
     with TestClient(create_app(configured, pipeline)) as client:
         assert client.post("/run").status_code == 200
-        first = client.get("/poll/latest").json()
+        first = client.get("/poll/latest").json()["data"]
         assert first["batch"]["inserted_count"] == 1
 
         schedule_rows[:] = [{**SCHEDULE, "dep_iata": "LAX"}]
         assert client.post("/run").status_code == 200
-        latest = client.get("/poll/latest").json()
+        latest = client.get("/poll/latest").json()["data"]
 
     assert latest["batch"]["batch_id"] != first["batch"]["batch_id"]
     assert latest["batch"]["inserted_count"] == latest["batch"]["updated_count"] == 0
@@ -287,7 +287,7 @@ def test_latest_poll_prioritizes_changed_flights(repo):
         schedule_rows[:] = [unchanged, inserted, {**changed, "arr_estimated": "2026-11-17 13:35",
                                                   "dep_estimated": "2026-11-17 10:05"}]
         assert client.post("/run").status_code == 200
-        latest = client.get("/poll/latest").json()
+        latest = client.get("/poll/latest").json()["data"]
 
     assert [(row["flight_code"], row["batch_action"]) for row in latest["processed"]] == [
         ("AA 103", "updated"), ("AA 102", "inserted"), ("AA 101", "unchanged"),
@@ -336,20 +336,24 @@ def test_operating_codeshare_key():
 
 def test_health_and_raw_endpoints_without_secrets(repo):
     from fastapi.testclient import TestClient
+    from unittest.mock import AsyncMock
     from app.main import create_app
     configured = settings(repo, scheduler_enabled=False)
     pipeline = Pipeline(configured, repo)
     asyncio.run(pipeline.ingest_payload({"source": "airlabs", "data": [normalize(SCHEDULE)]}))
+    pipeline.run = AsyncMock(return_value=None)
     with TestClient(create_app(configured, pipeline)) as client:
-        assert client.get("/health").json()["source"] == "airlabs"
-        raw = client.get("/raw").json()
+        assert client.get("/health").json()["data"]["source"] == "airlabs"
+        raw = client.get("/raw").json()["data"]
         assert raw["total"] == 1
         assert raw["data"][0]["raw"] == SCHEDULE
         assert client.get("/raw?cursor=-1").status_code == 422
         providers = client.get("/providers")
         assert "test-key" not in providers.text
-        assert client.post("/run").status_code == 404
-        assert client.get("/providers").json()["usage"] == providers.json()["usage"] == []
+        run = client.post("/run")
+        assert run.status_code == 200
+        assert run.json()["data"]["status"] == "completed"
+        assert client.get("/providers").json()["data"]["usage"] == providers.json()["data"]["usage"] == []
 
 
 def test_scheduler_can_pause_an_active_run_and_stays_off_after_restart(repo, monkeypatch):
@@ -369,18 +373,18 @@ def test_scheduler_can_pause_an_active_run_and_stays_off_after_restart(repo, mon
 
     monkeypatch.setattr(pipeline, "run", run)
     with TestClient(create_app(configured, pipeline)) as client:
-        assert client.get("/health").json()["scheduler_enabled"] is False
+        assert client.get("/health").json()["data"]["scheduler_enabled"] is False
         assert client.post("/scheduler", json={"enabled": "true"}).status_code == 422
-        assert client.post("/scheduler", json={"enabled": True}).json()["scheduler_enabled"] is True
+        assert client.post("/scheduler", json={"enabled": True}).json()["data"]["scheduler_enabled"] is True
         assert started.wait(timeout=3)
 
-        paused = client.post("/scheduler", json={"enabled": False}).json()
+        paused = client.post("/scheduler", json={"enabled": False}).json()["data"]
         assert paused["scheduler_enabled"] is False
         assert paused["next_run_in_seconds"] is None
         assert paused["job_running"] is True
         client.portal.call(release.set)
         assert completed.wait(timeout=3)
-        assert client.get("/jobs/latest").json()["status"] == "completed"
+        assert client.get("/jobs/latest").json()["data"]["status"] == "completed"
 
     restarted = configured.model_copy(update={"scheduler_enabled": True})
     restarted_pipeline = Pipeline(restarted, repo)
@@ -393,16 +397,16 @@ def test_scheduler_can_pause_an_active_run_and_stays_off_after_restart(repo, mon
                 await asyncio.sleep(0.01)
 
     with TestClient(app) as client:
-        health = client.get("/health").json()
+        health = client.get("/health").json()["data"]
         assert health["scheduler_enabled"] is False
         assert health["next_run_in_seconds"] is None
-        assert client.get("/jobs/latest").json() is None
+        assert client.get("/jobs/latest").json()["data"] is None
 
-        assert client.post("/scheduler", json={"enabled": True}).json()["scheduler_enabled"] is True
+        assert client.post("/scheduler", json={"enabled": True}).json()["data"]["scheduler_enabled"] is True
         client.portal.call(wait_for_countdown)
-        assert 0 < client.get("/health").json()["next_run_in_seconds"] <= configured.job_interval_seconds
-        assert client.get("/jobs/latest").json() is None
-        assert client.post("/scheduler", json={"enabled": False}).json()["next_run_in_seconds"] is None
+        assert 0 < client.get("/health").json()["data"]["next_run_in_seconds"] <= configured.job_interval_seconds
+        assert client.get("/jobs/latest").json()["data"] is None
+        assert client.post("/scheduler", json={"enabled": False}).json()["data"]["next_run_in_seconds"] is None
 
 
 def test_failed_source_preserves_previous_flights(repo):

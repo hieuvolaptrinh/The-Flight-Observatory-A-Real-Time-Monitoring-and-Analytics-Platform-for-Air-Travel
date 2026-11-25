@@ -29,19 +29,19 @@ class PredictionResultsTest(TestCase):
         ))
 
         with TestClient(create_app(settings, pipeline)) as client:
-            self.assertFalse(client.get("/results").json()["ready"])
-            self.assertEqual(client.post("/run").json()["status"], "completed")
-            saved = client.get("/results").json()
+            self.assertFalse(client.get("/results").json()["data"]["ready"])
+            self.assertEqual(client.post("/run").json()["data"]["status"], "completed")
+            saved = client.get("/results").json()["data"]
             self.assertTrue(saved["ready"])
             self.assertEqual(saved["storage"], "postgresql")
 
         with TestClient(create_app(settings, pipeline)) as client:
-            self.assertEqual(client.get("/predictions").json(), saved)
+            self.assertEqual(client.get("/predictions").json()["data"], saved)
             with psycopg.connect(url) as conn:
                 conn.execute("DELETE FROM analytics.flight_predictions")
-            self.assertFalse(client.get("/results").json()["ready"])
-            self.assertEqual(client.post("/run").json()["status"], "completed")
-            self.assertEqual(client.get("/results").json()["output"], saved["output"])
+            self.assertFalse(client.get("/results").json()["data"]["ready"])
+            self.assertEqual(client.post("/run").json()["data"]["status"], "completed")
+            self.assertEqual(client.get("/results").json()["data"]["output"], saved["output"])
         self.assertEqual(pipeline.run.await_count, 2)
 
     def test_schedule_window_includes_tomorrow_beyond_twenty_four_hours(self):

@@ -103,11 +103,11 @@ class JobRunner:
                 job.status = "completed"
             except NotImplementedError as exc:
                 job.status = "not_implemented"
-                job.error = str(exc)
+                job.error = "Pipeline is not implemented."
                 raise
             except Exception as exc:
                 job.status = "failed"
-                job.error = str(exc)
+                job.error = "Pipeline failed; see service logs."
                 logger.exception("Job failed: service=%s id=%s", self.service, job.id)
                 raise
             finally:

@@ -23,6 +23,7 @@
     <h1>Flight Observatory · API Explorer</h1>
     <p>Chọn service ở thanh bên dưới, tìm endpoint rồi nhấn <strong>Try it out → Execute</strong> để gửi request.</p>
     <p><strong>Luồng dữ liệu:</strong> Ingestion thu thập và lưu chuyến bay/thời tiết để Analytics tạo biểu đồ, dự báo lưu lượng; Clustering phân nhóm sân bay/tuyến; Prediction dự đoán trễ chuyến.</p>
+    <p><strong>Response JSON:</strong> <code>{code, message, data, errors}</code>. Payload nằm trong <code>data</code>; <code>code</code> khớp HTTP status. Khi lỗi, <code>data=null</code> và <code>errors</code> liệt kê mã lỗi, trường và thông báo tiếng Anh. <code>data.ready=false</code> cho biết chưa có kết quả sẵn sàng.</p>
     <p>GET đọc dữ liệu đã lưu. POST có thể chạy pipeline, gọi nhà cung cấp hoặc huấn luyện model; DELETE xóa dữ liệu.
       Trên domain public, Nginx chỉ cho phép GET/HEAD/OPTIONS; thao tác ghi trả 403. Dùng kết nối local hoặc SSH tunnel để thử thao tác quản trị.</p>
     <p>Schema để import vào Postman:

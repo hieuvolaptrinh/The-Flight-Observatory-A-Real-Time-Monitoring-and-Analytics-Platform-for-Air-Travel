@@ -21,7 +21,7 @@ build_inputs() {
         -type f ! -name '.env*' ! -name '*.log' -print0
       ;;
     gateway)
-      printf '%s\0' Dockerfile .dockerignore default.conf.template
+      printf '%s\0' Dockerfile .dockerignore default.conf.template docs.html
       ;;
     *)
       # Python code and ingestion SQL are bind-mounted; dependencies stay in images.
