@@ -37,6 +37,15 @@ def raw_schedule_key(flight):
     return tuple(flight[field] for field in ("airline_iata", "flight_number", "dep_iata", "arr_iata", "dep_time"))
 
 
+def raw_scalar_at(payload, *path):
+    value = payload
+    for key in path:
+        if not isinstance(value, dict):
+            return None
+        value = value.get(key)
+    return value if type(value) in (str, int, float) else None
+
+
 def create_app(settings: Settings | None = None, pipeline: Pipeline | None = None) -> FastAPI:
     settings = settings or Settings()
 
@@ -246,19 +255,27 @@ def create_app(settings: Settings | None = None, pipeline: Pipeline | None = Non
             payload = processed.pop("comparison_payload") if processed is not None else None
             details = json.loads(payload) if payload else {}
             actual_delay = details.get("dep_delay_min") if details.get("flight_status") == "landed" else None
-            original = raw["raw"] if isinstance(raw["raw"], dict) else {}
-            fields = (("Hãng bay", "airline_iata", "op_unique_carrier"),
-                ("Số hiệu", "flight_number", "op_carrier_fl_num"),
-                ("Giờ khởi hành", "dep_time", "crs_dep_time"),
-                ("Giờ đến", "arr_time", "crs_arr_time"),
-                ("Khoảng cách (dặm)", "distance", "distance"),
-                ("Thời lượng (phút)", "duration", "crs_elapsed_time"))
+            original = raw["raw"]
+            fields = (
+                ("Hãng bay", "airline_iata", ("carrier", "iata"), "op_unique_carrier"),
+                ("Số hiệu", "flight_number", ("flightNumber",), "op_carrier_fl_num"),
+                ("Giờ khởi hành", "dep_time", ("departure", "time", "local"), "crs_dep_time"),
+                ("Giờ đến", "arr_time", ("arrival", "time", "local"), "crs_arr_time"),
+                ("Khoảng cách (dặm)", "distance", ("distance", "greatCircleMiles"), "distance"),
+                ("Thời lượng (phút)", "duration", ("elapsedTime",), "crs_elapsed_time"),
+            )
+            comparisons = []
+            for label, airlabs_field, oag_path, target in fields:
+                raw_value = raw_scalar_at(original, *oag_path)
+                if raw_value is None:
+                    raw_value = raw_scalar_at(original, airlabs_field)
+                comparisons.append({"label": label, "raw": raw_value,
+                    "processed": processed.get(target) if processed else None})
+            comparisons.append({"label": "Chậm khởi hành thực tế (phút)", "raw": None, "processed": actual_delay})
             return {"raw": raw, "processed": processed,
                 "matches_current_source": bool(processed and processed.get("raw_response_id") == raw["response_id"]
                     and processed.get("raw_row_index") == raw["row_index"]),
-                "fields": [{"label": label, "raw": original.get(source),
-                    "processed": processed.get(target) if processed else None} for label, source, target in fields]
-                + [{"label": "Chậm khởi hành thực tế (phút)", "raw": None, "processed": actual_delay}],
+                "fields": comparisons,
                 "departure_delay_minutes": actual_delay}
         return await asyncio.to_thread(read)
 

@@ -448,3 +448,69 @@ def test_postgres_outcome_binding_preserves_missing_values():
     })
     params = outcome_params(flight, 1)
     assert params["dep_delay_min"] is None and params["arr_delay_min"] is None
+
+
+def test_oag_tomorrow_fetches_caches_and_preserves_airlabs_on_error(repo):
+    from pydantic import SecretStr
+    from app.providers import normalize_oag_flight
+
+    oag_item = {
+        "carrier": {"iata": "AA", "icao": "AAL"},
+        "flightNumber": 171,
+        "flightType": "Scheduled",
+        "departure": {
+            "airport": {"iata": "JFK", "icao": "KJFK"},
+            "country": {"code": "US"},
+            "date": {"local": "2026-11-25", "utc": "2026-11-25"},
+            "time": {"local": "06:00", "utc": "11:00"},
+        },
+        "arrival": {
+            "airport": {"iata": "LAX", "icao": "KLAX"},
+            "country": {"code": "US"},
+            "date": {"local": "2026-11-25", "utc": "2026-11-25"},
+            "time": {"local": "09:28", "utc": "17:28"},
+        },
+        "elapsedTime": 388,
+        "distance": {"greatCircleMiles": 2469.0},
+    }
+    rec = normalize_oag_flight(oag_item, "2026-11-24T12:00:00+00:00")
+    assert rec["FLIGHT_KEY"] == "oag:2026-11-25:AA:171:JFK:LAX:0600"
+    assert rec["DISTANCE"] == 2469.0
+    assert rec["CRS_ELAPSED_TIME"] == 388.0
+    assert rec["_details"]["source"] == "oag"
+
+    oag_calls = []
+
+    def handler(request):
+        if request.url.host == "api.oag.com":
+            oag_calls.append((dict(request.url.params), request.headers.get("subscription-key")))
+            return httpx.Response(200, json={"data": [oag_item], "paging": {"limit": 10, "totalCount": 1}})
+        if request.url.path.endswith("/schedules"):
+            return httpx.Response(200, json={"response": [SCHEDULE]})
+        if request.url.path.endswith("/airports"):
+            return httpx.Response(200, json={"response": [AIRPORTS[request.url.params["iata_code"]]]})
+        return httpx.Response(200, json=WEATHER)
+
+    config = settings(repo)
+    config.oag_api_key = SecretStr("oag-secret-key")
+    config.oag_tomorrow_max_pages = 2
+    providers = LiveProviders(config, repo, httpx.MockTransport(handler))
+
+    first = asyncio.run(providers.fetch())
+    assert len(first["data"]) == 2
+    assert {r["_details"]["source"] for r in first["data"]} == {"airlabs", "oag"}
+    assert len(oag_calls) == 1
+    assert oag_calls[0][0]["ArrivalCountryCode"] == "US"
+    assert oag_calls[0][0]["Codeshare"] == "Operating"
+    assert oag_calls[0][1] == "oag-secret-key"
+
+    # Second fetch within oag_cache_seconds should use cache and not call OAG again
+    second = asyncio.run(providers.fetch())
+    assert len(oag_calls) == 1
+    assert len(second["data"]) == 1  # only AirLabs row returned; OAG already cached/ingested
+
+    # Verify OAG secret key is never persisted in raw archive
+    with providers.raw_store.connect() as conn:
+        raw_rows = conn.execute("SELECT request_params, payload_json FROM raw_api_responses WHERE provider='oag'").fetchall()
+    assert len(raw_rows) == 1
+    assert "oag-secret-key" not in json.dumps([dict(r) for r in raw_rows])

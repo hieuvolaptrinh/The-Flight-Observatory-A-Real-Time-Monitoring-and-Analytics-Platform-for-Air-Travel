@@ -130,6 +130,8 @@ def test_raw_processed_comparison_and_weather_endpoints(tmp_path):
     with TestClient(create_app(configured, pipeline)) as client:
         result = client.get(f"/raw/{valid['RAW_ID']}/comparison").json()["data"]
         assert result["raw"]["raw"] == SCHEDULE
+        assert result["fields"][0]["raw"] == SCHEDULE["airline_iata"]
+        assert result["fields"][2]["raw"] == SCHEDULE["dep_time"]
         assert result["processed"]["crs_dep_time"] == "10:00"
         assert result["matches_current_source"] is True
         assert client.get(f"/raw/{rejected['RAW_ID']}/comparison").json()["data"]["processed"] is None
@@ -142,6 +144,33 @@ def test_raw_processed_comparison_and_weather_endpoints(tmp_path):
         latest = client.get(f"/raw/{valid['RAW_ID']}/comparison").json()["data"]
         assert latest["matches_current_source"] is False
         assert latest["processed"]["delay_minutes"] == 20
+
+
+def test_comparison_reads_archived_oag_fields(tmp_path):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+
+    payload = {
+        "carrier": {"iata": "F9", "icao": "FFT"},
+        "flightNumber": 3454,
+        "departure": {"time": {"local": "06:15", "utc": "11:15"}},
+        "arrival": {"time": {"local": "08:30", "utc": "13:30"}},
+        "distance": {"greatCircleMiles": 761, "greatCircleKilometers": 1225},
+        "elapsedTime": 135,
+    }
+    pipeline = make_pipeline(tmp_path, [])
+    response_id = pipeline.raw_store.archive("oag", "/flight-instances", {}, {"data": [payload]})
+    raw = pipeline.raw_store.flights(0, 1)["data"][0]
+    assert raw["response_id"] == response_id
+
+    configured = pipeline.settings.model_copy(update={"scheduler_enabled": False})
+    with TestClient(create_app(configured, pipeline)) as client:
+        response = client.get(f"/raw/{raw['RAW_ID']}/comparison")
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["raw"]["raw"] == payload
+    assert [field["raw"] for field in result["fields"]] == ["F9", 3454, "06:15", "08:30", 761, 135, None]
 
 
 @pytest.mark.skipif(not (os.getenv("TEST_DATABASE_URL") and os.getenv("TEST_RAW_DATABASE_URL")), reason="Requires two dedicated PostgreSQL test databases")

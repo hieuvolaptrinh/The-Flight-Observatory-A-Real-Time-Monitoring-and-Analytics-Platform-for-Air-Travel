@@ -67,7 +67,7 @@ class RawStore:
         fetched_at = fetched_at or datetime.now(timezone.utc).isoformat()
         def redact(value):
             if isinstance(value, dict):
-                return {k: redact(v) for k, v in value.items() if k.lower() not in {"api_key", "appid", "authorization", "password", "access_token"}}
+                return {k: redact(v) for k, v in value.items() if k.lower() not in {"api_key", "appid", "authorization", "password", "access_token", "subscription-key"}}
             if isinstance(value, list):
                 return [redact(v) for v in value]
             if credential and isinstance(value, str):
@@ -87,6 +87,29 @@ class RawStore:
                         (response_id,row_index,airline_iata,flight_number,dep_iata,arr_iata,dep_time,arr_time,raw_json)
                         VALUES (?,?,?,?,?,?,?,?,?)"""), (response_id, index,
                         *(str(values[k]) if values.get(k) is not None else None for k in ("airline_iata", "flight_number", "dep_iata", "arr_iata", "dep_time", "arr_time")), json.dumps(raw)))
+            if inserted and provider == "oag" and isinstance(payload, dict) and isinstance(payload.get("data"), list):
+                for index, raw in enumerate(payload["data"]):
+                    values = raw if isinstance(raw, dict) else {}
+                    carrier = (values.get("carrier") or {}).get("iata") if isinstance(values.get("carrier"), dict) else None
+                    fl_num = values.get("flightNumber")
+                    dep = values.get("departure") if isinstance(values.get("departure"), dict) else {}
+                    arr = values.get("arrival") if isinstance(values.get("arrival"), dict) else {}
+                    dep_iata = (dep.get("airport") or {}).get("iata") if isinstance(dep.get("airport"), dict) else None
+                    arr_iata = (arr.get("airport") or {}).get("iata") if isinstance(arr.get("airport"), dict) else None
+                    dep_date = (dep.get("date") or {}).get("local") if isinstance(dep.get("date"), dict) else None
+                    dep_clock = (dep.get("time") or {}).get("local") if isinstance(dep.get("time"), dict) else None
+                    arr_date = (arr.get("date") or {}).get("local") if isinstance(arr.get("date"), dict) else None
+                    arr_clock = (arr.get("time") or {}).get("local") if isinstance(arr.get("time"), dict) else None
+                    dep_time = f"{dep_date} {dep_clock}" if dep_date and dep_clock else None
+                    arr_time = f"{arr_date} {arr_clock}" if arr_date and arr_clock else None
+                    conn.execute(self.sql("""INSERT INTO raw_flights
+                        (response_id,row_index,airline_iata,flight_number,dep_iata,arr_iata,dep_time,arr_time,raw_json)
+                        VALUES (?,?,?,?,?,?,?,?,?)"""), (response_id, index,
+                        str(carrier) if carrier is not None else None,
+                        str(fl_num) if fl_num is not None else None,
+                        str(dep_iata) if dep_iata is not None else None,
+                        str(arr_iata) if arr_iata is not None else None,
+                        dep_time, arr_time, json.dumps(raw)))
             if inserted and provider == "openweather" and isinstance(payload, dict):
                 main = payload.get("main") if isinstance(payload.get("main"), dict) else {}
                 wind = payload.get("wind") if isinstance(payload.get("wind"), dict) else {}
@@ -114,12 +137,15 @@ class RawStore:
         for index, row in enumerate(rows):
             raw = json.loads(row["raw_json"])
             values = raw if isinstance(raw, dict) else {}
+            dep_time = row["dep_time"] or values.get("dep_time")
             data.append({
                 "RAW_ID": row["raw_id"], "ROW_NUMBER": offset + index + 1,
-                "FL_DATE": str(values.get("dep_time") or "")[:10],
-                "OP_UNIQUE_CARRIER": values.get("airline_iata"), "OP_CARRIER_FL_NUM": values.get("flight_number"),
-                "ORIGIN": values.get("dep_iata"), "DEST": values.get("arr_iata"),
-                "CRS_DEP_TIME": values.get("dep_time"), "CRS_ARR_TIME": values.get("arr_time"),
+                "FL_DATE": str(dep_time or "")[:10],
+                "OP_UNIQUE_CARRIER": row["airline_iata"] or values.get("airline_iata"),
+                "OP_CARRIER_FL_NUM": row["flight_number"] or values.get("flight_number"),
+                "ORIGIN": row["dep_iata"] or values.get("dep_iata"),
+                "DEST": row["arr_iata"] or values.get("arr_iata"),
+                "CRS_DEP_TIME": dep_time, "CRS_ARR_TIME": row["arr_time"] or values.get("arr_time"),
                 "TAIL_NUM": values.get("reg_number"), "raw": raw,
                 "response_id": row["response_id"], "row_index": row["row_index"],
                 "processing_status": row["processing_status"], "processing_error": row["processing_error"],
@@ -136,7 +162,7 @@ class RawStore:
                 SELECT f.raw_id, f.airline_iata, f.flight_number, f.dep_iata, f.arr_iata,
                        f.dep_time, f.arr_time, f.processing_status, f.raw_json, f.processed_flight_key
                 FROM raw_flights f JOIN raw_api_responses r USING (response_id)
-                WHERE r.provider='airlabs' AND r.endpoint LIKE ?
+                WHERE ((r.provider='airlabs' AND r.endpoint LIKE ?) OR r.provider='oag')
                   AND {timestamp} BETWEEN {bound} AND {bound}
                 ORDER BY {timestamp}, f.response_id, f.row_index
             """), ("%/schedules", start, end)).fetchall()
@@ -159,7 +185,7 @@ class RawStore:
                        SUM(CASE WHEN f.processing_status='duplicate' THEN 1 ELSE 0 END) AS duplicates,
                        SUM(CASE WHEN f.processing_status='rejected' THEN 1 ELSE 0 END) AS rejected
                 FROM raw_api_responses r JOIN raw_flights f USING (response_id)
-                WHERE r.endpoint LIKE ?
+                WHERE r.endpoint LIKE ? OR r.provider = 'oag'
                 GROUP BY r.response_id, r.fetched_at
                 ORDER BY r.fetched_at DESC, r.response_id DESC LIMIT ?
             """), ("%/schedules", limit)).fetchall()
