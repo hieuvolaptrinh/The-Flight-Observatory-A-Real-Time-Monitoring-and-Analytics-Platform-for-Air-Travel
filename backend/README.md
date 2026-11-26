@@ -11,6 +11,7 @@ Mở `backend/.env` (copy từ `.env.example` nếu chưa có):
 AIRLABS_API_KEY=your_key
 AIRLABS_AIRPORTS=JFK
 AIRLABS_MAX_PAGES=1
+AIRLABS_ENFORCE_LOCAL_BUDGET=true
 AIRLABS_MONTHLY_BUDGET=800
 AIRLABS_RESET_DAY=1
 OPENWEATHER_API_KEY=your_key
@@ -22,7 +23,9 @@ INGESTION_INTERVAL_SECONDS=300
 
 Không gửi key vào frontend. Các hạn mức ở trên là ngân sách do ứng dụng tự đặt, không phải cam kết quota của nhà cung cấp. Đặt ngày reset và ngân sách theo dashboard, trừ lượt đã dùng bên ngoài ứng dụng. Bộ đếm không tự đồng bộ với nhà cung cấp.
 
-Backend tự lên lịch ingestion mỗi 300 giây theo mặc định. Hai lượt bắt đầu cách nhau tối thiểu 300 giây. Mốc lượt gần nhất lưu trong DB để lần khởi động lại dùng chung lịch. Một sân bay/một trang mỗi 5 phút chạy 24/7 cần khoảng 8.640 request schedules/30 ngày, chưa tính tra sân bay. Với budget 800, service sẽ dừng gọi khi hết budget và giữ dữ liệu đã lưu.
+Đặt `AIRLABS_ENFORCE_LOCAL_BUDGET=false` để dùng quota do AirLabs áp dụng. Ở chế độ này, app bỏ qua số đếm AirLabs cũ và dừng cộng lượt vào bộ đếm nội bộ của AirLabs. Khi AirLabs báo lỗi, xem `status.warnings` ở `/api/ingestion/providers`. Nếu AirLabs báo hết quota tháng, app thử lại key đó sau một giờ. Khi đổi key trong `.env`, tạo lại container ingestion để đọc cấu hình mới. Bản triển khai CI/CD đọc cấu hình từ `~/flight-observatory/shared/backend.env` trên EC2.
+
+Backend tự lên lịch ingestion mỗi 300 giây theo mặc định. Hai lượt bắt đầu cách nhau tối thiểu 300 giây. Mốc lượt gần nhất lưu trong DB để lần khởi động lại dùng chung lịch. Một sân bay/một trang mỗi 5 phút chạy 24/7 cần khoảng 8.640 request schedules/30 ngày, chưa tính tra sân bay. Khi bật ngân sách nội bộ, service dừng gọi lúc chạm ngân sách và giữ dữ liệu đã lưu.
 
 Dùng nút **Bật nạp tự động** hoặc **Tắt nạp tự động** trên thanh đầu trang để điều khiển lịch ingestion. Lượt đang chạy sẽ hoàn tất khi tắt lịch. Khi bật lại, lượt kế tiếp vẫn tuân theo khoảng cách tối thiểu giữa hai lượt. Lựa chọn được lưu trong DB và dùng lại sau khi khởi động service. `INGESTION_SCHEDULER_ENABLED` đặt mặc định khi DB chưa có lựa chọn.
 
@@ -129,7 +132,7 @@ Chỉ cấu hình tài khoản được phép dùng cho ứng dụng. `AIRLABS_A
 AIRLABS_ACCOUNTS='[{"name":"team_a","key":"KEY_A","airports":["JFK"],"quota_group":"account_a","budget":800,"reset_day":1},{"name":"team_b","key":"KEY_B","airports":["ORD"],"quota_group":"account_b","budget":800,"reset_day":1}]'
 ```
 
-Mỗi sân bay chỉ gán một lần. Key dùng chung quota phải cùng `quota_group`, `budget`, `reset_day`. Không tự chuyển sang tài khoản khác khi hết quota. Lượt schedules, airports, phân trang và request lỗi đều được tính trước khi gửi; mất kết nối vẫn tính bảo thủ. Lỗi giới hạn kích hoạt thời gian chờ lưu trong DB. Tạo key mới không tự thêm quota.
+Mỗi sân bay chỉ gán một lần. Key dùng chung quota phải cùng `quota_group`, `budget`, `reset_day`. Không tự chuyển sang tài khoản khác khi hết quota. Khi bật ngân sách nội bộ, các lượt schedules, airports, phân trang và request lỗi đều được tính trước khi gửi, kể cả khi mất kết nối. Lỗi giới hạn kích hoạt thời gian chờ lưu trong DB. Tạo key mới không tự thêm quota.
 
 ## 4. Database và dữ liệu
 

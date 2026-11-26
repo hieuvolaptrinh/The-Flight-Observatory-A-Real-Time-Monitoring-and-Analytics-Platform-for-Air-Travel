@@ -19,6 +19,8 @@ from app.live_store import LiveStore, quota_period
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
 
+AIRLABS_QUOTA_ERRORS = {"minute_limit_exceeded", "hour_limit_exceeded", "month_limit_exceeded"}
+
 
 class ProviderError(RuntimeError):
     """Only sanitized provider identifiers/codes may appear in this exception."""
@@ -264,13 +266,16 @@ class LiveProviders:
                       airport_code=None, allow_list=False, headers=None):
         now = datetime.now(timezone.utc)
         credential_id = hashlib.sha256(credential.encode()).hexdigest()[:16]
-        block_key = f"block:{provider}:{group}"
+        enforce_budget = provider != "airlabs" or self.settings.airlabs_enforce_local_budget
+        block_key = f"block:{provider}:{group}" if enforce_budget else f"airlabs_credential_block:{credential_id}"
         blocked, _ = await asyncio.to_thread(self.store.cached, block_key)
         if blocked and blocked["until"] > now.timestamp() and (blocked.get("credential") in (None, credential_id)):
-            raise ProviderError(f"{provider}: quota group temporarily paused")
-        allowed = await asyncio.to_thread(self.store.reserve, f"{provider}:{group}", budget, reset_day)
-        if not allowed:
-            raise ProviderError(f"{provider}: configured request budget exhausted")
+            reason = blocked.get("reason", "quota group temporarily paused")
+            raise ProviderError(f"{provider}: {reason}")
+        if enforce_budget:
+            allowed = await asyncio.to_thread(self.store.reserve, f"{provider}:{group}", budget, reset_day)
+            if not allowed:
+                raise ProviderError(f"{provider}: configured request budget exhausted")
         code, payload, response_id = None, None, None
         try:
             response = await client.get(endpoint, params=params, headers=headers)
@@ -287,28 +292,35 @@ class LiveProviders:
                 {**params, **({"airport_code": airport_code} if airport_code else {})},
                 payload, response.status_code, credential=credential,
             )
-            if response.status_code >= 400:
+            error = payload.get("error") if isinstance(payload, dict) else None
+            provider_code = str(error.get("code", "provider_error")) if isinstance(error, dict) else "provider_error"
+            if provider == "airlabs" and provider_code in AIRLABS_QUOTA_ERRORS:
+                code = provider_code
+            elif response.status_code >= 400:
                 code = str(response.status_code)
             else:
                 if isinstance(payload, list) and allow_list:
                     pass
                 elif not isinstance(payload, dict):
                     code = "invalid_response"
-                elif payload.get("error"):
-                    code = str(payload["error"].get("code", "provider_error")) if isinstance(payload["error"], dict) else "provider_error"
+                elif error:
+                    code = provider_code
         if code:
             # Never retain provider error messages or request URLs: they may echo credentials.
-            known = {"401", "403", "429", "unknown_api_key", "expired_api_key", "minute_limit_exceeded", "hour_limit_exceeded", "month_limit_exceeded"}
+            known = {"401", "403", "429", "unknown_api_key", "expired_api_key"} | AIRLABS_QUOTA_ERRORS
             safe = code if code in known else "request_failed"
             seconds = 60 if code == "minute_limit_exceeded" else 3600
             credential_block = code in {"401", "403", "unknown_api_key", "expired_api_key"}
             if credential_block:
                 seconds = 86400
             until = now + timedelta(seconds=seconds)
-            if code == "month_limit_exceeded":
+            if enforce_budget and code == "month_limit_exceeded":
                 period = datetime.fromisoformat(quota_period(now, reset_day)).replace(tzinfo=timezone.utc)
                 until = (period.replace(day=28) + timedelta(days=4)).replace(day=reset_day)
-            await asyncio.to_thread(self.store.cache, block_key, {"until": until.timestamp(), "credential": credential_id if credential_block else None})
+            block = {"until": until.timestamp(), "credential": credential_id if credential_block else None}
+            if not enforce_budget or (provider == "airlabs" and safe in AIRLABS_QUOTA_ERRORS | {"429"}):
+                block["reason"] = f"{safe} (temporarily paused)"
+            await asyncio.to_thread(self.store.cache, block_key, block)
             raise ProviderError(f"{provider}: {safe}")
         return payload, response_id
 

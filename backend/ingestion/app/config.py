@@ -22,6 +22,7 @@ class Settings(BaseModel):
     airlabs_accounts: SecretStr = Field(default_factory=lambda: SecretStr(os.getenv("AIRLABS_ACCOUNTS", "")))
     airlabs_airports: str = Field(default_factory=lambda: os.getenv("AIRLABS_AIRPORTS", "JFK"))
     airlabs_max_pages: int = Field(default_factory=lambda: int(os.getenv("AIRLABS_MAX_PAGES", "1")), ge=0, le=20)
+    airlabs_enforce_local_budget: bool = Field(default_factory=lambda: _env_bool("AIRLABS_ENFORCE_LOCAL_BUDGET", True))
     airlabs_monthly_budget: int = Field(default_factory=lambda: int(os.getenv("AIRLABS_MONTHLY_BUDGET", "800")), ge=1)
     airlabs_reset_day: int = Field(default_factory=lambda: int(os.getenv("AIRLABS_RESET_DAY", "1")), ge=1, le=28)
     openweather_api_key: SecretStr = Field(default_factory=lambda: SecretStr(os.getenv("OPENWEATHER_API_KEY", "")))

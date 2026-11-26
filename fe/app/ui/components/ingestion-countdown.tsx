@@ -4,11 +4,28 @@ import { useEffect, useRef, useState } from "react";
 import { API_BASE } from "../flight-types";
 import { requestApiUrl } from "../api-client";
 
-type IngestionHealth = {
+type IngestionSchedule = {
   scheduler_enabled: boolean;
   next_run_in_seconds: number | null;
   job_running: boolean;
 };
+
+type IngestionHealth = IngestionSchedule & {
+  provider_status?: { warnings?: string[] };
+};
+
+function airLabsQuotaMessage(warnings: string[] = []): string {
+  if (warnings.some((warning) => /(?:^|: )airlabs: month_limit_exceeded\b/.test(warning))) {
+    return "AirLabs hết quota tháng · Đổi API key";
+  }
+  if (warnings.some((warning) => /(?:^|: )airlabs: configured request budget exhausted\b/.test(warning))) {
+    return "AirLabs chạm giới hạn của ứng dụng";
+  }
+  if (warnings.some((warning) => /(?:^|: )airlabs: (?:minute_limit_exceeded|hour_limit_exceeded|429)\b/.test(warning))) {
+    return "AirLabs đang giới hạn tạm thời";
+  }
+  return "";
+}
 
 export function IngestionCountdown({ direct, onActivityChange }: {
   direct: boolean;
@@ -19,10 +36,11 @@ export function IngestionCountdown({ direct, onActivityChange }: {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [updating, setUpdating] = useState(false);
   const [error, setError] = useState("");
+  const [quotaMessage, setQuotaMessage] = useState("");
   const changeSchedule = useRef<((enabled: boolean) => Promise<void>) | null>(null);
 
   useEffect(() => {
-    let health: IngestionHealth | undefined;
+    let health: IngestionSchedule | undefined;
     let deadline = 0;
     let timer: ReturnType<typeof setTimeout>;
     let revision = 0;
@@ -44,7 +62,7 @@ export function IngestionCountdown({ direct, onActivityChange }: {
       }
     }
 
-    function showStatus(next: IngestionHealth) {
+    function showStatus(next: IngestionSchedule) {
       health = next;
       deadline = performance.now() + (next.next_run_in_seconds ?? 0) * 1000;
       setEnabled(next.scheduler_enabled);
@@ -52,16 +70,17 @@ export function IngestionCountdown({ direct, onActivityChange }: {
       updateLabel();
     }
 
-    async function request(path: string, options?: RequestInit): Promise<IngestionHealth> {
+    async function request<T>(path: string, options?: RequestInit): Promise<T> {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
-      return requestApiUrl<IngestionHealth>(base + path, { ...options, signal });
+      return requestApiUrl<T>(base + path, { ...options, signal });
     }
 
     async function sync() {
       const current = revision;
       try {
-        const next = await request("/health");
+        const next = await request<IngestionHealth>("/health");
         if (controller.signal.aborted || current !== revision) return;
+        setQuotaMessage(airLabsQuotaMessage(next.provider_status?.warnings));
         if (typeof next.scheduler_enabled !== "boolean" || next.next_run_in_seconds === undefined) {
           health = undefined;
           setEnabled(null);
@@ -97,7 +116,7 @@ export function IngestionCountdown({ direct, onActivityChange }: {
       setUpdating(true);
       setError("");
       try {
-        const next = await request("/scheduler", {
+        const next = await request<IngestionSchedule>("/scheduler", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ enabled }),
@@ -128,6 +147,7 @@ export function IngestionCountdown({ direct, onActivityChange }: {
       <span className="status-badge-pill ingestion-countdown" role="timer">
         Nạp tự động · <strong>{label}</strong>
       </span>
+      {quotaMessage && <span className="status-badge-pill peach" role="status">{quotaMessage}</span>}
       <button
         type="button"
         className="button secondary"

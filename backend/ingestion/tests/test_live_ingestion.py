@@ -6,6 +6,7 @@ import sqlite3
 from threading import Event
 
 import httpx
+from pydantic import SecretStr
 import pytest
 
 from app.config import Settings
@@ -195,6 +196,40 @@ def test_quota_error_redacted_and_cooldown_survives_restart(repo):
     assert len(calls) == 1
 
 
+@pytest.mark.parametrize("status_code", [200, 429])
+def test_airlabs_provider_quota_mode_skips_local_counter_and_allows_key_rotation(repo, status_code):
+    config = settings(repo, airlabs_airports="JFK", airlabs_enforce_local_budget=False,
+                      airlabs_monthly_budget=1, oag_api_key="")
+    store = LiveStore(repo)
+    store.migrate()
+    assert store.reserve("airlabs:default", 1, 1)
+    store.cache("block:airlabs:default", {"until": (datetime.now(timezone.utc) + timedelta(days=1)).timestamp()})
+    calls = []
+
+    def handler(request):
+        key = request.url.params["api_key"]
+        calls.append(key)
+        if key == "test-key":
+            return httpx.Response(status_code, json={"error": {"code": "month_limit_exceeded", "message": key}})
+        return httpx.Response(200, json={"response": []})
+
+    transport = httpx.MockTransport(handler)
+    first = LiveProviders(config, repo, transport)
+    asyncio.run(first.fetch())
+    assert "default/JFK: airlabs: month_limit_exceeded" in first.last_status["warnings"]
+
+    restarted = LiveProviders(config, repo, transport)
+    asyncio.run(restarted.fetch())
+    assert "default/JFK: airlabs: month_limit_exceeded (temporarily paused)" in restarted.last_status["warnings"]
+
+    rotated = config.model_copy(update={"airlabs_api_key": SecretStr("replacement-key")})
+    replacement = LiveProviders(rotated, repo, transport)
+    asyncio.run(replacement.fetch())
+    assert replacement.last_status["schedule_requests_succeeded"] == 1
+    assert calls == ["test-key", "replacement-key"]
+    assert [row["requests"] for row in store.usage() if row["quota_group"] == "airlabs:default"] == [1]
+
+
 def test_pagination_is_capped_and_counted(repo):
     providers = LiveProviders(settings(repo, airlabs_max_pages=2), repo, httpx.MockTransport(
         lambda _: httpx.Response(200, json={"response": [], "request": {"has_more": True}})))
@@ -303,7 +338,6 @@ def test_latest_poll_prioritizes_changed_flights(repo):
 
 def test_shared_quota_and_airport_assignment(repo):
     config = settings(repo)
-    from pydantic import SecretStr
     config.airlabs_accounts = SecretStr(json.dumps([
         {"name": "a", "key": "a-secret", "airports": ["JFK"], "quota_group": "team"},
         {"name": "b", "key": "b-secret", "airports": ["ORD"], "quota_group": "team"},
