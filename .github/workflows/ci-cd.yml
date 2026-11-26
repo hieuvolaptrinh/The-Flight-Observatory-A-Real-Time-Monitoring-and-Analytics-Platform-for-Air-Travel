@@ -38,7 +38,7 @@ jobs:
         run: npm run lint
         working-directory: fe
       - name: Validate production Compose configuration
-        run: docker compose -f backend/docker-compose.yml -f backend/docker-compose.edge.yml -f backend/docker-compose.source.yml config --quiet
+        run: docker compose --env-file backend/.env.example config --quiet
 
   # Stage 2: Dockerfile runs npm ci + next build, including TypeScript validation.
   frontend:
@@ -121,11 +121,11 @@ jobs:
           printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
           printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/deploy_key ~/.ssh/known_hosts
-      - name: Upload backend and frontend source from the exact commit
+      - name: Upload production Compose and source from the exact commit
         shell: bash
         run: |
           set -euo pipefail
-          git archive --format=tar.gz --output=release.tar.gz HEAD backend fe nginx
+          git archive --format=tar.gz --output=release.tar.gz HEAD compose.yaml backend fe nginx
           scp -i ~/.ssh/deploy_key -P "$DEPLOY_PORT" -o BatchMode=yes -o StrictHostKeyChecking=yes \
             release.tar.gz "$DEPLOY_USER@$DEPLOY_HOST:flight-observatory-$RELEASE_ID.tar.gz"
       - name: Deploy mounted backend source and verify web + API health on EC2
