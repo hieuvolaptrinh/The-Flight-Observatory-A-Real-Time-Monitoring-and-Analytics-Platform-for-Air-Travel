@@ -7,11 +7,6 @@ release_id=${1:?Usage: deploy-production.sh SHA-RUN_ID-ATTEMPT}
 root="$HOME/flight-observatory"
 release="$root/releases/$release_id"
 archive="$HOME/flight-observatory-$release_id.tar.gz"
-# Keep this name identical to the existing stack to reuse database/model volumes.
-compose=(docker compose --project-name flight-delay-backend --env-file "$release/backend/.env"
-  -f "$release/backend/docker-compose.yml"
-  -f "$release/backend/docker-compose.edge.yml"
-  -f "$release/backend/docker-compose.source.yml")
 
 prepare_release() {
   test -s "$root/shared/backend.env" || { echo "Missing $root/shared/backend.env" >&2; return 1; }
@@ -19,22 +14,25 @@ prepare_release() {
   mkdir "$release"
   tar -xzf "$archive" -C "$release"
   ln -s "$root/shared/backend.env" "$release/backend/.env"
+  ln -s backend/.env "$release/.env"
   if [[ -f "$root/shared/analytics.env" ]]; then
     ln -s "$root/shared/analytics.env" "$release/backend/analytics/.env"
   fi
 }
 
-deploy_stack() {
-  "${compose[@]}" config --quiet
-  bash "$release/backend/scripts/build-images.sh"
+deploy_stack() (
+  cd "$release"
+  test -f compose.yaml
+  docker compose config --quiet
+  bash backend/scripts/build-images.sh
   # The new release path changes backend bind mounts, so Compose recreates them
   # and Uvicorn imports the new code without --reload.
-  if ! "${compose[@]}" up -d --no-build --wait --wait-timeout 300; then
-    "${compose[@]}" ps
+  if ! docker compose up -d --no-build --wait --wait-timeout 300; then
+    docker compose ps
     echo 'Container startup failed. Inspect service logs on the server.' >&2
     return 1
   fi
-}
+)
 
 verify_health() {
   local path

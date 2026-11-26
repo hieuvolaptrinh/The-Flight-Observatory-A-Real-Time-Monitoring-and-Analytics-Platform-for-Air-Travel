@@ -1,0 +1,209 @@
+# Keep this project name to reuse the EC2 database and model volumes.
+name: flight-delay-backend
+
+x-worker: &worker
+  restart: unless-stopped
+  init: true
+  expose:
+    - "8000"
+  networks:
+    - backend
+
+x-postgres-client: &postgres-client
+  DATABASE_URL: "postgresql://"
+  PGHOST: postgres
+  PGPORT: "5432"
+  PGDATABASE: "${PROCESSED_POSTGRES_DB:-flight_processed_db}"
+  PGUSER: "${ANALYTICS_POSTGRES_USER:-root}"
+  PGPASSWORD: "${ANALYTICS_POSTGRES_PASSWORD:-123456}"
+
+services:
+  gateway:
+    image: flight-delay-backend-gateway:latest
+    build: ./backend/gateway
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:8080"
+    environment:
+      FRONTEND_ORIGIN: https://plane-delay.vndtech.vn
+    depends_on:
+      frontend:
+        condition: service_healthy
+      analytics:
+        condition: service_healthy
+      clustering:
+        condition: service_healthy
+      prediction:
+        condition: service_healthy
+      ingestion:
+        condition: service_healthy
+    networks:
+      - backend
+
+  frontend:
+    image: flight-observatory-frontend:latest
+    build: ./fe
+    restart: unless-stopped
+    networks:
+      - backend
+
+  analytics:
+    <<: *worker
+    image: flight-delay-backend-analytics:latest
+    build: ./backend/analytics
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ingestion:
+        condition: service_healthy
+    env_file:
+      - path: ./backend/analytics/.env
+        required: false
+    volumes:
+      - type: bind
+        source: ./backend/analytics/app
+        target: /service/app
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      <<: *postgres-client
+      SERVICE_NAME: analytics
+      ROOT_PATH: /api/analytics
+      SCHEDULER_ENABLED: "${ANALYTICS_SCHEDULER_ENABLED:-true}"
+      JOB_INTERVAL_SECONDS: "${ANALYTICS_INTERVAL_SECONDS:-300}"
+      FORECAST_AIRPORTS: "${FORECAST_AIRPORTS:-${AIRLABS_AIRPORTS:-JFK}}"
+
+  clustering:
+    <<: *worker
+    image: flight-delay-backend-clustering:latest
+    build: ./backend/clustering
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ingestion:
+        condition: service_healthy
+    volumes:
+      - clustering_models:/service/models
+      - type: bind
+        source: ./backend/clustering/app
+        target: /service/app
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      <<: *postgres-client
+      SERVICE_NAME: clustering
+      ROOT_PATH: /api/clustering
+      SCHEDULER_ENABLED: "${CLUSTERING_SCHEDULER_ENABLED:-true}"
+      RUN_ON_STARTUP: "${CLUSTERING_RUN_ON_STARTUP:-true}"
+      JOB_INTERVAL_SECONDS: "${CLUSTERING_INTERVAL_SECONDS:-86400}"
+      LIVE_API_MODE: "true"
+      MODEL_PATH: /service/models/clustering_bundle.joblib
+
+  prediction:
+    <<: *worker
+    image: flight-delay-backend-prediction:latest
+    build: ./backend/prediction
+    depends_on:
+      postgres:
+        condition: service_healthy
+      ingestion:
+        condition: service_healthy
+    volumes:
+      - prediction_models:/service/models
+      - type: bind
+        source: ./backend/prediction/app
+        target: /service/app
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      <<: *postgres-client
+      SERVICE_NAME: prediction
+      ROOT_PATH: /api/prediction
+      SCHEDULER_ENABLED: "${PREDICTION_SCHEDULER_ENABLED:-true}"
+      RUN_ON_STARTUP: "${PREDICTION_RUN_ON_STARTUP:-true}"
+      JOB_INTERVAL_SECONDS: "${PREDICTION_INTERVAL_SECONDS:-300}"
+      LIVE_API_MODE: "true"
+      MODEL_PATH: /service/models/prediction_bundle.joblib
+
+  ingestion:
+    <<: *worker
+    image: flight-delay-backend-ingestion:latest
+    build: ./backend/ingestion
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - type: bind
+        source: ./backend/ingestion/app
+        target: /service/app
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./backend/ingestion/db/raw_schema.sql
+        target: /service/db/raw_schema.sql
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      <<: *postgres-client
+      RAW_DATABASE_URL: "postgresql:///?dbname=${RAW_POSTGRES_DB:-flight_raw_db}"
+      SERVICE_NAME: ingestion
+      ROOT_PATH: /api/ingestion
+      SCHEDULER_ENABLED: "${INGESTION_SCHEDULER_ENABLED:-true}"
+      RUN_ON_STARTUP: "${INGESTION_RUN_ON_STARTUP:-true}"
+      JOB_INTERVAL_SECONDS: "${INGESTION_INTERVAL_SECONDS:-300}"
+      AIRLABS_API_KEY: "${AIRLABS_API_KEY:-}"
+      AIRLABS_ACCOUNTS: '${AIRLABS_ACCOUNTS:-}'
+      AIRLABS_AIRPORTS: "${AIRLABS_AIRPORTS:-JFK}"
+      AIRLABS_MAX_PAGES: "${AIRLABS_MAX_PAGES:-1}"
+      AIRLABS_MONTHLY_BUDGET: "${AIRLABS_MONTHLY_BUDGET:-800}"
+      AIRLABS_RESET_DAY: "${AIRLABS_RESET_DAY:-1}"
+      OPENWEATHER_API_KEY: "${OPENWEATHER_API_KEY:-}"
+      OPENWEATHER_MONTHLY_BUDGET: "${OPENWEATHER_MONTHLY_BUDGET:-10000}"
+      OPENWEATHER_RESET_DAY: "${OPENWEATHER_RESET_DAY:-1}"
+      WEATHER_CACHE_SECONDS: "${WEATHER_CACHE_SECONDS:-900}"
+      OAG_API_KEY: "${OAG_API_KEY:-}"
+      OAG_MONTHLY_BUDGET: "${OAG_MONTHLY_BUDGET:-900}"
+      OAG_RESET_DAY: "${OAG_RESET_DAY:-1}"
+      OAG_TOMORROW_MAX_PAGES: "${OAG_TOMORROW_MAX_PAGES:-2}"
+      OAG_CACHE_SECONDS: "${OAG_CACHE_SECONDS:-21600}"
+      OAG_US_DOMESTIC_ONLY: "${OAG_US_DOMESTIC_ONLY:-true}"
+      LIVE_API_MODE: "true"
+      TRIGGER_DOWNSTREAM_URLS: "${TRIGGER_DOWNSTREAM_URLS:-}"
+
+  postgres:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "root"
+      POSTGRES_PASSWORD: "123456"
+      POSTGRES_DB: "${PROCESSED_POSTGRES_DB:-flight_processed_db}"
+      RAW_POSTGRES_DB: "${RAW_POSTGRES_DB:-flight_raw_db}"
+    volumes:
+      - analytics_data:/var/lib/postgresql/data
+      - ./backend/database/init-databases.sh:/docker-entrypoint-initdb.d/00-databases.sh:ro
+      - ./backend/ingestion/db/schema.sql:/opt/plant-db/processed-schema.sql:ro
+      - ./backend/ingestion/db/model_flights.sql:/opt/plant-db/model-flights.sql:ro
+      - ./backend/db/init.sql:/opt/plant-db/processed-legacy.sql:ro
+      - ./backend/ingestion/db/raw_schema.sql:/opt/plant-db/raw-schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      start_period: 20s
+      retries: 10
+    networks:
+      - backend
+
+volumes:
+  analytics_data:
+  clustering_models:
+  prediction_models:
+
+networks:
+  backend:
+    driver: bridge
