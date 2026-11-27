@@ -186,6 +186,10 @@ export interface CarrierStat {
 }
 
 export interface PredictionItem {
+  model_inputs?: Record<string, number | string>;
+  weather_source?: string;
+  weather_observed_at?: string | null;
+  weather_defaults_used?: string[];
   flight_key?: string | null;
   flight_date?: string | null;
   departure_timezone?: string | null;

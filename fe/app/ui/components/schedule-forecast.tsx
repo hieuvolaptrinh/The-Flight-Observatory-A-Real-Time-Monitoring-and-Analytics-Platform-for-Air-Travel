@@ -19,6 +19,7 @@ type Forecast = { snapshot_only?: boolean } & (
       scope: ForecastScope;
       observed_days: number;
       provisional: boolean;
+      history?: { date: string; flight_count: number }[];
     };
   });
 
@@ -86,7 +87,16 @@ export function ScheduleForecast() {
         </dl>
       )}
       {forecast?.ready && (
-        <p>Ngưỡng mức cao từ {number(forecast.payload.classification_threshold)} chuyến. {forecast.payload.explanation}</p>
+        <>
+          <p>Ngưỡng mức cao là trung vị của số chuyến theo ngày ({forecast.payload.classification_threshold} chuyến). {forecast.payload.explanation}</p>
+          <details>
+            <summary>Lịch sử dùng để dự báo · {forecast.payload.observed_days} ngày</summary>
+            {forecast.payload.history ? <table>
+              <thead><tr><th>Ngày</th><th>Chuyến khởi hành</th></tr></thead>
+              <tbody>{forecast.payload.history.map(row => <tr key={row.date}><td>{row.date}</td><td>{number(row.flight_count)}</td></tr>)}</tbody>
+            </table> : <p>Bản dự báo này chưa lưu số chuyến của từng ngày.</p>}
+          </details>
+        </>
       )}
       {pending && <p role="status">{request.method === "POST" ? "Đang tạo dự báo…" : "Đang tải dự báo…"}</p>}
       {error && <p role="alert">Không lấy được dự báo. {error}</p>}

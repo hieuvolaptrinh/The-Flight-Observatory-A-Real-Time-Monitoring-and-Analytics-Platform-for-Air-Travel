@@ -22,6 +22,7 @@ import numpy as np
 from app.config import Settings
 from app.schemas import PipelineOutput
 from app.train import (
+    CAT_FEATURE_NAMES,
     FEATURE_NAMES,
     SCHEDULE_FEATURE_NAMES,
     _apply_cat_vocabs,
@@ -361,9 +362,11 @@ class Pipeline:
         X_infer_scaled = scaler.transform(X_infer)
         cat_encoder = bundle.get("cat_encoder")
         cat_vocabs = bundle.get("cat_vocabs")
+        mapped_categories = None
         if cat_encoder is not None and cat_vocabs is not None:
             cat_rows = [_extract_cat_row(c) for c in candidates]
-            X_cat_enc = cat_encoder.transform(_apply_cat_vocabs(cat_rows, cat_vocabs))
+            mapped_categories = _apply_cat_vocabs(cat_rows, cat_vocabs)
+            X_cat_enc = cat_encoder.transform(mapped_categories)
             X_infer_scaled = np.hstack([X_infer_scaled, X_cat_enc])
 
         # Continuous delay predictions (minutes)
@@ -388,7 +391,11 @@ class Pipeline:
             else:
                 low_cnt += 1
 
+            model_inputs = dict(zip(FEATURE_NAMES[:num_feature_count], X_infer[idx].tolist()))
+            if mapped_categories is not None:
+                model_inputs.update(zip(CAT_FEATURE_NAMES, mapped_categories[idx]))
             item = {
+                "model_inputs": model_inputs,
                 "flight_key": c.get("flight_key"),
                 "flight_date": str(c["fl_date"]) if c.get("fl_date") else None,
                 "departure_timezone": c.get("departure_timezone"),

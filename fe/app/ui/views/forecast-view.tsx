@@ -11,6 +11,15 @@ import { Metric } from "../components/metric-card";
 import { ScheduleForecast } from "../components/schedule-forecast";
 import { TrainingSampleMetric } from "../components/dataset-cards";
 
+const inputLabels: Record<string, string> = {
+  dep_hour: "Giờ khởi hành", day_of_week: "Ngày trong tuần (1 = thứ Hai)",
+  distance: "Khoảng cách (dặm)", crs_elapsed_time: "Thời gian bay dự kiến (phút)",
+  is_busy_origin: "Sân bay đi thuộc nhóm đông đúc", is_busy_dest: "Sân bay đến thuộc nhóm đông đúc",
+  temperature_c: "Nhiệt độ (°C)", wind_speed_kmh: "Tốc độ gió (km/h)", wind_gust_kmh: "Gió giật (km/h)",
+  visibility_km: "Tầm nhìn (km)", precipitation_mm: "Lượng mưa (mm)", pressure_hpa: "Áp suất (hPa)",
+  carrier: "Hãng bay", origin: "Sân bay đi", dest: "Sân bay đến", route: "Đường bay",
+};
+
 interface ForecastViewProps {
   scoped: PredictionItem[];
   predictionStatus: string;
@@ -248,11 +257,12 @@ export function ForecastView({
                 <th>DELAY DỰ KIẾN</th>
                 <th>XÁC SUẤT TRỄ</th>
                 <th>PHÂN LOẠI NGUY CƠ</th>
+                <th>DỮ LIỆU ĐẦU VÀO</th>
               </tr>
             </thead>
             <tbody>
               {filteredPredictions.length === 0 && (
-                <tr><td colSpan={6}>Không có chuyến bay phù hợp với mức nguy cơ đã chọn.</td></tr>
+                <tr><td colSpan={7}>Không có chuyến bay phù hợp với mức nguy cơ đã chọn.</td></tr>
               )}
               {paginatedPredictions.map((p, idx) => (
                 <tr key={p.flight_key ?? `${p.flight}-${idx}`}>
@@ -290,6 +300,22 @@ export function ForecastView({
                       <span />
                       {riskLabels[riskOf(p.probability)]}
                     </span>
+                  </td>
+                  <td>
+                    <details className="prediction-inputs">
+                      <summary>Xem đầu vào · {p.flight}</summary>
+                      {p.model_inputs ? <>
+                        <p>Dữ liệu dùng để ước tính số phút trễ và xác suất trễ từ 15 phút.</p>
+                        <dl>{Object.entries(p.model_inputs).map(([key, value]) => (
+                          <div key={key}><dt>{inputLabels[key] ?? key}</dt><dd>
+                            {key.startsWith("is_busy_") ? (value ? "Có" : "Không") : value}
+                            {p.weather_defaults_used?.includes(key) && " (mặc định)"}
+                          </dd></div>
+                        ))}</dl>
+                      </> : <p>Lần dự báo này chưa lưu đầy đủ đầu vào của mô hình.</p>}
+                      {p.weather_source && <p>Nguồn thời tiết · {p.weather_source} {p.weather_observed_at}</p>}
+                      <p>Nguy cơ thấp dưới 30%, trung bình từ 30% đến dưới 60%, cao từ 60%.</p>
+                    </details>
                   </td>
                 </tr>
               ))}

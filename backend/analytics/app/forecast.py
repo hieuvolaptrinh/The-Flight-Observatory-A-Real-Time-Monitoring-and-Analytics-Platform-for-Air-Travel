@@ -112,6 +112,7 @@ async def forecast(pipeline, *, generate=False):
         estimate = await ask_gemini(settings, history, target, airports)
         threshold = median(row["flight_count"] for row in history)
         payload = estimate.model_dump() | {
+            "history": [{"date": str(row["date"]), "flight_count": row["flight_count"]} for row in history],
             "classification": "high" if estimate.predicted_flight_count >= threshold else "low",
             "classification_threshold": threshold,
             "observed_days": available_days,

@@ -3904,3 +3904,21 @@ td strong {
     border-top: 1px solid var(--border);
   }
 }
+.prediction-inputs summary, .schedule-forecast summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.prediction-inputs[open] {
+  width: min(22rem, 75vw);
+  white-space: normal;
+}
+.prediction-inputs dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: .25rem;
+}
+.prediction-inputs dd {
+  margin: 0;
+  font-weight: 600;
+}
